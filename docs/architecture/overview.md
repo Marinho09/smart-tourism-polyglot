@@ -1,6 +1,8 @@
 # Smart Tourism Platform
 ## Architecture Overview
 
+The detailed design and synchronization decisions are documented in [System Architecture and Cross-Database Integration](system-architecture.md).
+
 ### 1. Project Context
 
 The Smart Tourism Platform is a Python-based application that allows users to explore tourist destinations, discover points of interest, manage preferences, publish reviews, and receive personalized recommendations.

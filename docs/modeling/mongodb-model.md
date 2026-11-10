@@ -1,7 +1,8 @@
 # Smart Tourism Platform — MongoDB Document Model
 
 **Status:** proposed design for the Week 9 discussion, not an implemented schema.  
-**Related documents:** `docs/modeling/workloads.md`, `docs/modeling/relational-model.md`  
+**Related documents:** `docs/modeling/workloads.md`, `docs/modeling/relational-model.md`, `docs/architecture/system-architecture.md`
+
 **Database:** MongoDB (reviews and activity events).
 
 ## 1. Purpose and ownership
@@ -199,20 +200,22 @@ The intent is to show a justified *selection* of schema patterns, not to collect
 
 1. Validate user and target against PostgreSQL, including nondeleted state.
 2. Write the authoritative review to MongoDB.
-3. Enqueue or persist a **retryable** statistics-refresh request for that `(target_type, target_id)`.
+3. Insert a `REFRESH_RATING` job for `(target_type, target_id)` into the single PostgreSQL `background_jobs` table. No separate rating queue is used.
 4. **Recompute the complete aggregate** of ratings for the affected target from MongoDB (chosen baseline instead of incremental `$inc`); use count = 0 and average = `NULL` when there are no reviews. Recalculation can be expensive for highly reviewed POIs, so multiple refresh requests may be coalesced and this trade-off will be benchmarked.
 5. Under **per-target serialization** (or a version guard), update the derived PostgreSQL counters and rounded average (`NUMERIC(3,2)`, two decimal places).
-6. Reconcile periodically; if a step fails, keep the refresh pending until successful.
+6. Mark the job completed only after the relational summary update succeeds. Retry processing failures with bounded backoff and recover abandoned processing leases; retain failures for intervention.
 
-This is **eventual consistency**, not a cross-database transaction. `ratings_updated_at` is monitoring metadata, *not* sufficient to prevent out-of-order writes. The request to refresh must survive application failures; an in-memory-only callback is insufficient for that guarantee. The exact durable job mechanism remains an implementation decision.
+This is **eventual consistency**, not a cross-database transaction. `ratings_updated_at` is monitoring metadata, *not* sufficient to prevent out-of-order writes. The persistent `background_jobs` entry survives process crashes; an in-memory callback is insufficient. However, the MongoDB review write and PostgreSQL job insertion are **not atomic**: if the review succeeds and job insertion fails, the review remains authoritative and valid while ratings may be stale. B06 must compare MongoDB count/mean (including zero-review targets) with PostgreSQL and enqueue missing `REFRESH_RATING` work. Idempotency alone cannot recover a job that was never created. Workers serialize refreshes per target, coalesce duplicates when appropriate and monitor pending/failed/stuck jobs and oldest unfinished job age.
 
 ### 7.2 Deleting a user (B05)
 
-Keep published reviews but anonymize authors (set `user_id: null` and render “Deleted user”); remove identifiable activity events; then remove relational favorites, preferences and the user record, using a resumable process. Do not store or copy author names in MongoDB, so anonymization does not leave stale names. Account deletion is not an atomic operation across databases; retries and reconciliation must cover partial failures.
+First atomically mark the PostgreSQL user `deletion_pending` and insert `DELETE_USER` into `background_jobs`. Reject new actions by that user. The worker keeps published reviews but anonymizes authors (`user_id: null`, UI renders “Deleted user”), removes identifiable activity events, then removes relational favorites/preferences and finally the user record. Verify each step and mark the job completed only after success; steps are rerunnable and interrupted processing resumes through retries/recovered leases.
+
+Do not copy author names/emails into MongoDB. The job retains only the stable target UUID and necessary operational metadata, not unnecessary personal data, and has no FK that would prevent physical user deletion. Account deletion is not atomic across databases; B06 audits unfinished deletions and remaining identifying references. In-flight writes must be accounted for by implementation concurrency checks and reconciliation.
 
 ### 7.3 Deleting a POI or destination
 
-**Baseline policy: logical deletion in PostgreSQL** (`deleted_at`), not physical removal. The application excludes deleted destinations/POIs from search results, detail pages and recommendation results, and **hides their MongoDB reviews** without deleting review documents. Reviews remain available for administrative reconciliation; ordinary users cannot create or edit reviews for deleted targets. When a destination is deleted, its associated POIs must also be excluded from public reads (either propagated logical deletion or an explicit parent-state filter). Qdrant vectors should be removed or marked unavailable by a retryable synchronization process; failed steps are reconciled. This avoids mass MongoDB deletions while retaining historical data. Any later physical purge would require an additional explicit policy.
+**Baseline policy: logical deletion in PostgreSQL** (`deleted_at`), not physical removal. The application excludes deleted destinations/POIs from search results, detail pages and recommendation results, and **hides their MongoDB reviews** without deleting review documents. Reviews remain available for administrative reconciliation; ordinary users cannot create or edit reviews for deleted targets. When a destination is deleted, its associated POIs must also be excluded from public reads (either propagated logical deletion or an explicit parent-state filter). In the same PostgreSQL transaction as logical deletion, enqueue `DELETE_POI_VECTOR` jobs in `background_jobs`, including descendant POIs when deleting a destination; failed steps are retried and reconciled. This avoids mass MongoDB deletions while retaining historical data. Any later physical purge would require an additional explicit policy.
 
 ## 8. Indexing experiment for Part II.B
 
@@ -233,12 +236,12 @@ This is a **real implemented functionality** (W02), as the project specification
 2. Will queries primarily request the latest 5 reviews, or also paginate historical reviews?
 3. Which activity event variants and per-type fields are genuinely useful for recommendations?
 4. Do measured reads/writes justify event bucketing or cached review subsets?
-5. What persistent mechanism will run retryable review-summary refreshes?
+5. Validate the chosen `background_jobs` worker parameters, per-target serialization and B06 detection of reviews whose refresh job was never created.
 6. Does the 12-month event retention policy match the desired analysis horizon and user expectations?
 7. Do benchmark results justify a different review-summary refresh strategy for exceptionally popular targets?
 8. How will the synthetic dataset model per-target review skew and event frequency?
 
-## 10. Next deliverables
+## 10. Related documents and remaining deliverables
 
 - `docs/modeling/vector-model.md`: Qdrant schema, embedding model, payload, hybrid geo filtering, and vector index comparison.
 - `docs/architecture/system-architecture.md`: service/module boundaries and cross-database flows.

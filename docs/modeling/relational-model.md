@@ -1,7 +1,8 @@
 # Smart Tourism Platform — Relational Data Model (PostgreSQL)
 
 **Status:** proposed design for the Week 9 architecture discussion.  
-**Related document:** `docs/modeling/workloads.md`  
+**Related documents:** `docs/modeling/workloads.md`, `docs/architecture/system-architecture.md`
+
 **Database:** PostgreSQL with PostGIS for geographic queries.
 
 ## 1. Purpose and design principles
@@ -25,6 +26,7 @@ erDiagram
         uuid id PK
         varchar display_name
         varchar email UK
+        varchar status "active or deletion_pending"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -35,6 +37,7 @@ erDiagram
         varchar region
         varchar country_code
         geography center_location
+        timestamptz deleted_at
         numeric rating_average "derived NUMERIC(3,2)"
         integer rating_count "derived"
         timestamptz ratings_updated_at
@@ -53,12 +56,10 @@ erDiagram
         varchar name
         text description
         geography location
+        timestamptz deleted_at
         numeric rating_average "derived NUMERIC(3,2)"
         integer rating_count "derived"
         timestamptz ratings_updated_at
-        varchar content_hash
-        varchar synced_content_hash
-        timestamptz embedding_synced_at
         timestamptz created_at
         timestamptz updated_at
     }
@@ -66,6 +67,19 @@ erDiagram
         uuid user_id PK,FK
         smallint category_id PK,FK
         timestamptz created_at
+    }
+    BACKGROUND_JOBS {
+        uuid id PK
+        text job_type
+        text target_type
+        uuid target_id "logical reference; not FK"
+        text status
+        integer attempts
+        timestamptz available_at
+        timestamptz locked_at
+        text last_error
+        timestamptz created_at
+        timestamptz updated_at
     }
     FAVORITES {
         uuid user_id PK,FK
@@ -80,12 +94,38 @@ erDiagram
 
 | Table | Primary key | Main fields | Main relationships / constraints |
 |---|---|---|---|
-| `users` | `id UUID` | `display_name`, `email`, timestamps | Unique `email`; parent of favorites and preferences |
-| `destinations` | `id UUID` | `name`, `description`, `region`, `country_code`, `center_location`, derived ratings, timestamps | One destination has zero or more POIs |
+| `users` | `id UUID` | `display_name`, `email`, `status`, timestamps | Unique `email`; parent of favorites and preferences |
+| `destinations` | `id UUID` | `name`, `description`, `region`, `country_code`, `center_location`, `deleted_at`, derived ratings, timestamps | One destination has zero or more POIs |
 | `categories` | `id SMALLINT` | `slug`, `name` | One category can classify many POIs and be selected by many users |
-| `points_of_interest` | `id UUID` | `destination_id`, `category_id`, `name`, `description`, `location`, derived ratings, embedding sync metadata, timestamps | Each POI belongs to exactly one destination and one primary category |
+| `points_of_interest` | `id UUID` | `destination_id`, `category_id`, `name`, `description`, `location`, `deleted_at`, derived ratings, timestamps | Each POI belongs to exactly one destination and one primary category |
 | `user_preferences` | (`user_id`, `category_id`) | `created_at` | N:M users ↔ categories; no duplicate preference |
 | `favorites` | (`user_id`, `poi_id`) | `created_at` | N:M users ↔ POIs; no duplicate favorite |
+| `background_jobs` | `id UUID` | `job_type`, `target_type`, `target_id`, `status`, `attempts`, `available_at`, `locked_at`, `last_error`, timestamps | One durable queue for retryable workflows; target IDs are logical references, not FKs |
+
+**Lifecycle:** `users.status TEXT NOT NULL DEFAULT 'active'` accepts `active` or `deletion_pending`. Pending users cannot perform new actions. `destinations.deleted_at` and `points_of_interest.deleted_at` are nullable `TIMESTAMPTZ`: public reads require an undeleted POI and undeleted parent destination. Favorites can remain stored for logically deleted POIs but are excluded from public reads; account deletion removes the user's favorites/preferences. Restoring catalog records is outside the baseline.
+
+### 3.1 Durable background jobs (proposed)
+
+The single `background_jobs` table replaces separate embedding, rating and account-deletion queues. It has no FK to users/POIs/destinations: jobs must survive physical account deletion and support reconciliation of missing targets.
+
+| Field | Type / constraint | Meaning |
+|---|---|---|
+| `id` | `UUID PRIMARY KEY` | Stable job ID |
+| `job_type` | `TEXT NOT NULL` | `UPSERT_POI_VECTOR`, `DELETE_POI_VECTOR`, `REFRESH_RATING`, `DELETE_USER` |
+| `target_type` | `TEXT NOT NULL` | `poi`, `destination`, `user`; validate compatibility with job type |
+| `target_id` | `UUID NOT NULL` | Logical target reference |
+| `status` | `TEXT NOT NULL DEFAULT 'pending'` | `pending`, `processing`, `completed`, `failed` |
+| `attempts` | `INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)` | Retry count |
+| `available_at` | `TIMESTAMPTZ NOT NULL DEFAULT now()` | Scheduling/backoff |
+| `locked_at` | `TIMESTAMPTZ NULL` | Processing lease timestamp |
+| `last_error` | `TEXT NULL` | Sanitized diagnostics |
+| `created_at`, `updated_at` | `TIMESTAMPTZ NOT NULL DEFAULT now()` | Audit timestamps; application maintains updates |
+
+Propose an index on `(status, available_at, created_at)` for polling and `(job_type, target_type, target_id)` for target lookup/coalescing. Workers claim work transactionally (e.g. `FOR UPDATE SKIP LOCKED`), recover stale leases, retry with bounded backoff and retain failures for intervention. Claiming different jobs does not serialize jobs for the same target: the worker must separately enforce per-target serialization, including vector upsert versus deletion. Handlers reread current canonical state and are idempotent; duplicate jobs are allowed. Do not store email or unnecessary personal data in jobs.
+
+PostgreSQL catalog edits and their jobs commit in the same transaction; marking a user `deletion_pending` and inserting `DELETE_USER` also commit together. A MongoDB review write and insertion of `REFRESH_RATING` cannot share that transaction: B06 must detect and repair missed jobs. Monitor pending/failed/stuck jobs and the age of the oldest unfinished job. This is a proposed schema and worker contract, not implemented DDL.
+
+### 3.2 Geographic and rating attributes
 
 **Location:** Use `geography(Point, 4326)` in `points_of_interest.location`, with longitude/latitude inserted in the correct order. Destinations also have an optional `center_location geography(Point, 4326)` for a representative center; it does not describe the destination boundary. PostGIS enables meter-based distance queries such as `ST_DWithin` (W03). A POI must have a valid coordinate in the initial dataset; `NOT NULL` is proposed.
 
@@ -123,7 +163,12 @@ FROM points_of_interest
 CROSS JOIN (
     SELECT ST_SetSRID(ST_MakePoint(-8.611, 41.149), 4326)::geography AS center
 ) q
-WHERE ST_DWithin(location, q.center, 2000)
+WHERE points_of_interest.deleted_at IS NULL
+  AND EXISTS (
+      SELECT 1 FROM destinations d
+      WHERE d.id = points_of_interest.destination_id AND d.deleted_at IS NULL
+  )
+  AND ST_DWithin(location, q.center, 2000)
 ORDER BY location <-> q.center, id
 LIMIT 50;
 ```
@@ -136,11 +181,12 @@ This is a **proposed query**, not a benchmark result. The `<->` operator support
 - **MongoDB owns** reviews and activity events; it uses stable external references (`user_id`, `target_type`, `target_id`).
 - **Qdrant owns no canonical POI data**: embeddings and filter payloads are derived projections of PostgreSQL content.
 - **Qdrant payload candidates:** `category_id`, `destination_id` and POI coordinates (plus stable `poi_id`). The vector model must define their exact representation, geo-filter strategy and payload indexes; these values are derived from PostgreSQL rather than independently owned.
-- **Embedding input:** a deterministic, versioned, normalized combination of POI `name`, primary category label and `description` (e.g. `v1\nname: ...\ncategory: ...\ndescription: ...`). `content_hash VARCHAR(64)` is the SHA-256 hex digest of this exact input. `synced_content_hash VARCHAR(64)` records the content version successfully indexed in Qdrant, and `embedding_synced_at TIMESTAMPTZ` records the last successful sync. Rows where the hashes differ (including NULL) require synchronization; retries upsert by stable POI ID and mark success only after Qdrant acknowledges. Updating textual content triggers re-embedding; changing location/category also requires Qdrant payload synchronization, tracked by a separate payload reconciliation step (or by a combined projection hash in the implementation). A category-label change may also affect the embedding input, even without a direct POI edit.
-- **User deletion policy:** physically delete the relational profile after a resumable workflow anonymizes MongoDB public reviews (`user_id = null`, generic display label), removes identifiable activity history and handles favorites/preferences. This releases the unique email value. The initial PoC uses explicit demo-user selection, **not real authentication**; no password credential is stored and the interface must not claim secure login.
-- Changes to reviews trigger a retryable *full aggregation for the affected target* in MongoDB and a rating-summary update in PostgreSQL. Choose **per-target serialized refreshes** in the initial implementation to prevent stale concurrent writes; maintain `ratings_updated_at` for monitoring and run periodic reconciliation after failures. The timestamp by itself does not enforce write ordering.
-- Deleting a user follows the physical deletion/anonymization policy above: remove favorites and preferences, remove identifiable activity events, anonymize existing public reviews, then delete the account. The application coordinates this resumable process across databases.
-- Deleting a POI/destination requires an explicit policy for dependent favorites, review targets, and Qdrant vectors. Do not rely on SQL cascades to solve cross-database references.
+- **Embedding input:** versioned normalized `name + primary category label + description`, encoded with multilingual E5 as specified in `vector-model.md`. A content fingerprint may be retained in the Qdrant payload for reconciliation; relational hash/sync columns are not required for reliability.
+- **Vector synchronization:** write canonical catalog changes and `UPSERT_POI_VECTOR`/`DELETE_POI_VECTOR` jobs in one PostgreSQL transaction. Category-label and parent changes enqueue affected POIs. Workers serialize per POI, reread its latest state and parent, and project the complete current text and payload or remove inactive points. Mark completion only after Qdrant acknowledgement; B06 checks missing/orphan vectors, metadata and content/model fingerprints.
+- **Review statistics:** MongoDB receives the authoritative review write, then the backend inserts `REFRESH_RATING`. The worker performs full count/mean aggregation and updates the rounded PostgreSQL summary, serialized per target. If the review succeeds but job creation fails, B06 compares actual aggregates and enqueues repair. `ratings_updated_at` monitors freshness and does not prevent stale writes.
+- **User deletion:** atomically set `users.status = 'deletion_pending'` and insert `DELETE_USER`. Reject new user actions; the resumable worker anonymizes MongoDB reviews (`user_id = null`, UI renders “Deleted user”), removes identifiable events and relational favorites/preferences, then physically deletes the profile. This releases the email. Keep the job until completion is verified. The demo-user selector is not secure authentication.
+- **POI/destination deletion:** use `deleted_at`, keep dependent reviews stored but hidden through active-target checks, and enqueue vector deletion transactionally. Parent deletion immediately hides descendant POIs and schedules their vectors for removal. SQL cascades cannot enforce cross-database policies. No restore or physical catalog purge is assumed.
+- **B06:** compare canonical catalog IDs/content/payload with Qdrant, MongoDB review aggregates with relational summaries, and deletion state with remaining user references. Inspect pending/failed/stale jobs; full reconciliation is the fallback after partial failures. See `system-architecture.md` for flows and observability.
 
 ## 7. Trade-offs and alternatives
 
@@ -159,9 +205,9 @@ This is a **proposed query**, not a benchmark result. The `<->` operator support
 3. Is an optional destination `center_location` sufficient, or should destination regions/boundaries also be represented? (W03 remains POI-focused.)
 4. Do we need destination favorites as well as POI favorites? (Current baseline supports POI favorites.)
 5. Is retaining anonymized public reviews after account deletion acceptable for the proof of concept?
-6. Confirm per-target serialized rating refreshes and the projection reconciliation schedule; define payload synchronization tracking separately from text-embedding hash tracking.
+6. Validate the proposed `background_jobs` worker: per-target serialization, lease recovery, retry limits and full reconciliation schedule. The single queue and logical catalog deletion are the current design baseline.
 
-## 9. Next deliverables
+## 9. Related documents and remaining deliverables
 
 - `docs/modeling/mongodb-model.md`: review/activity document examples, access patterns, indexing, referencing vs embedding, design patterns and deletion policies.
 - `docs/modeling/vector-model.md`: embedding pipeline, Qdrant collection schema and payload, hybrid filtering, similarity strategy.

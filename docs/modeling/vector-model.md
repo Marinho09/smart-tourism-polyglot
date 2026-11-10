@@ -1,7 +1,8 @@
 # Smart Tourism Platform — Vector Data Model (Qdrant)
 
 **Status:** proposed design for the Week 9 discussion; not yet implemented or benchmarked.  
-**Related documents:** `docs/modeling/workloads.md`, `docs/modeling/relational-model.md`, `docs/modeling/mongodb-model.md`.  
+**Related documents:** `docs/modeling/workloads.md`, `docs/modeling/relational-model.md`, `docs/modeling/mongodb-model.md`, `docs/architecture/system-architecture.md`.
+
 **Persistence:** Qdrant for **derived** POI embeddings and filter metadata; PostgreSQL remains the source of truth for POIs, destinations, categories, and coordinates.
 
 ## 1. Requirements and scope
@@ -36,7 +37,7 @@ category: park
 description: Jardim histórico com áreas verdes e percursos tranquilos.
 ```
 
-The actual encoder input is `passage: ` followed by the string above. **`content_hash` is SHA-256 of the canonical unprefixed string**, encoded as UTF-8; keep this definition consistent with `relational-model.md`. Include the category **label**, not just its ID, so that it informs semantics. If a category label changes, dependent POIs require re-embedding. Do not include coordinates in the text input: coordinates belong in the geographic payload and can change without altering semantic text.
+The actual encoder input is `passage: ` followed by the string above. **The payload `content_hash` is SHA-256 of the canonical unprefixed string**, encoded as UTF-8, and is used as a reconciliation fingerprint. It is not a relational pending-work flag; durable work is tracked only through `background_jobs`. Include the category **label**, not just its ID, so that it informs semantics. If a category label changes, dependent POIs require re-embedding. Do not include coordinates in the text input: coordinates belong in the geographic payload and can change without altering semantic text.
 
 ## 3. Qdrant collection and point schema
 
@@ -89,7 +90,7 @@ Example: **“Restaurantes tradicionais perto do centro histórico do Porto.”*
 
 No collaborative filtering or separately trained recommendation model is required for the initial PoC.
 
-1. **PostgreSQL:** retrieve active user's favorites and category preferences.
+1. **PostgreSQL:** retrieve active user's favorites and category preferences concurrently with the independent MongoDB read (e.g. `asyncio.gather` with async-capable drivers).
 2. **MongoDB:** retrieve most recent `poi_view` activity events via the documented compound index `{user_id, event_type, created_at}`; `semantic_search` events are retained for history, but their raw text is **not** used in the baseline recommendation vector.
 3. **Qdrant:** retrieve vectors for the POIs favorited or recently viewed (skip absent/deleted IDs).
 4. Construct a **weighted normalized mean** of available POI vectors: a simple starting rule is favorite weight 3 and recent view weight 1, deduplicating repeated views or capping per-POI contributions. Re-normalize the resulting mean before similarity search. These weights are **design assumptions**, to be tested.
@@ -108,21 +109,21 @@ The app follows **Application-Coordinated Polyglot Persistence**. Qdrant is not 
 - Build the canonical text template and compute `content_hash`.
 - Encode text in batches using the pinned multilingual embedding model.
 - Upsert points into `poi_embeddings_v1` with stable IDs and payloads.
-- Confirm completion/acknowledgement and record successful sync metadata in PostgreSQL.
-- Maintain progress/checkpoint logging to rerun failed batches; never mark a row synchronized before a successful upsert.
+- Represent retryable POI work through `UPSERT_POI_VECTOR` entries in the single PostgreSQL `background_jobs` table; deterministic import batches track which work has been enqueued.
+- Mark jobs completed only after acknowledged Qdrant writes. Use progress/checkpoints to resume enqueueing and B06 to detect missed work; no separate embedding queue is introduced.
 
 ### 6.2 Incremental updates (B04)
 
-Relational fields proposed previously: `content_hash`, `synced_content_hash`, `embedding_synced_at` on `points_of_interest`.
+The single PostgreSQL `background_jobs` table is the reliability mechanism; its fields and worker contract are defined in `relational-model.md` and `system-architecture.md`. Do not add `payload_hash`/`synced_payload_hash` columns or a separate embedding queue. Earlier relational `content_hash`, `synced_content_hash` and `embedding_synced_at` fields are removed from the baseline ERD; optional diagnostics are not a substitute for jobs.
 
-- **Text/name/category-label change:** recompute canonical text/hash; re-embed if the new `content_hash` differs from `synced_content_hash`.
-- **Coordinates/destination/category ID changed, but text unchanged:** update Qdrant payload without unnecessarily regenerating the vector.
-- **Tracking caveat:** these three relational fields **do not detect payload-only drift**. Add a canonical `payload_hash` and `synced_payload_hash` (or a dedicated durable synchronization/outbox table); keep the relational and vector documents aligned once this is implemented. This is an explicit required follow-up to the relational ERD, not a claim that existing fields are enough.
-- **Concurrency:** a queued old version must not overwrite a newer vector. Process updates serially per POI, or guard completed sync metadata by the expected version/hash and retry from the current PostgreSQL snapshot. Reconcile Qdrant payload hash against PostgreSQL periodically. Simple stable-ID upsert is **idempotent for repeated same-version updates**, but is not by itself sufficient to prevent out-of-order writes.
-- **Deletes:** use logical deletion in PostgreSQL, exclude deleted POIs from application results immediately, enqueue vector deletion and retry until successful. MongoDB review documents can remain stored but hidden according to the existing deletion policy.
-- **Failures:** log and retry with backoff; run reconciliation for missing, stale, orphaned or duplicate vectors. Background eventual consistency is acceptable if clearly disclosed and guarded during result hydration.
+1. In the same PostgreSQL transaction as a POI text/category/destination/coordinate change, insert an `UPSERT_POI_VECTOR` job. A category-label change schedules all affected POIs. Parent changes/deletion also schedule affected descendants.
+2. The worker claims jobs with a recoverable lease and serializes all vector operations for the same POI. It rereads the latest POI, category and destination rather than trusting a job snapshot. A stale upsert job must delete/skip an inactive or missing POI instead of recreating it.
+3. Construct current canonical text and complete payload. Re-embed when text/model/template changed; metadata-only changes can update payload without unnecessary re-embedding when the fingerprint matches. Stable-ID upsert is idempotent for retries, but does not replace per-target serialization.
+4. Mark the job `completed` only after Qdrant acknowledgement. Retry failures with bounded backoff, recover abandoned processing leases and retain failed jobs for intervention.
+5. For deletion, atomically set PostgreSQL `deleted_at` and insert `DELETE_POI_VECTOR`; destination deletion hides descendants and queues their vector deletion too. Hydration checks POI and parent visibility immediately, while Qdrant cleanup is eventual.
+6. B06 compares active IDs, current category/destination/coordinates and content/model/template fingerprints against Qdrant. Enqueue upsert/delete repair jobs for missing, stale or orphaned points, including lost jobs and payload-only drift. A matching ID alone does not prove synchronization.
 
-**Outbox option:** an `embedding_sync_jobs` relational table can record POI ID, version, operation, status, attempts and last error; prefer this if the implementation needs reliable recovery across process crashes. A periodic full scan is simpler but less efficient. Pick the final mechanism during implementation and document the trade-off.
+Monitor pending/failed/stuck work and oldest unfinished job age. PostgreSQL catalog edits and job insertion are atomic locally; Qdrant processing is not part of that transaction. Dataset loading, workers and reconciliation remain proposed, not implemented.
 
 ## 7. Query and indexing experiments (Part II.B)
 
@@ -164,7 +165,7 @@ The three required Part II.B scenarios across the overall project remain:
 ## 9. Open decisions for Week 9 discussion
 
 1. Is Qdrant-first geographic filtering preferable to PostGIS-first filtering for the expected search radii and category selectivity?
-2. Should the system add `payload_hash`/`synced_payload_hash` directly to `points_of_interest`, or create a dedicated outbox/sync table?
+2. Validate the chosen single `background_jobs` table: worker leases, per-POI serialization, retry limits and reconciliation frequency; no extra payload-hash columns or separate outbox are planned.
 3. What should be the exact model revision, text truncation policy, batch size and embedding quality evaluation examples?
 4. What are acceptable ranking and latency trade-offs for W04 exact versus ANN searches on a 20,000-vector corpus?
 5. Should preferred categories be hard filters or ranking boosts in W05? The baseline uses categories as optional filters, with a fallback to avoid empty results.

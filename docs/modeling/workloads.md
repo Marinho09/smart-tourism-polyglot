@@ -1,5 +1,7 @@
 # Smart Tourism Platform — Workload Analysis
 
+**Architecture baseline:** `docs/architecture/system-architecture.md`; mechanisms below are design decisions, not implemented or benchmarked results.
+
 ## 1. Purpose
 
 This document identifies the estimated data volumes, access patterns, read/write operations, and preliminary performance targets of the Smart Tourism Platform.
@@ -66,13 +68,13 @@ The p95 targets refer to end-to-end application request latency under a defined 
 | ID | Operation | Database(s) | Planned execution |
 | --- | --- | --- | --- |
 | B01 | Import and update tourist information | PostgreSQL | Initial and periodic batches |
-| B02 | Generate and persist POI embeddings | PostgreSQL + Qdrant | Initial bulk load; incremental updates |
-| B03 | Recompute rating count and average after review changes | MongoDB → PostgreSQL | Eventual, retryable update |
-| B04 | Synchronize POI text, category, and coordinates | PostgreSQL → Qdrant | Idempotent incremental upsert |
-| B05 | Delete/anonymize account-related information | PostgreSQL + MongoDB | On account deletion |
-| B06 | Reconcile cross-database projections and references | PostgreSQL + MongoDB + Qdrant | Periodic check |
+| B02 | Generate and persist POI embeddings | PostgreSQL + Qdrant | Initial bulk load through resumable `UPSERT_POI_VECTOR` work |
+| B03 | Recompute rating count and average after review changes | MongoDB → PostgreSQL | `REFRESH_RATING` jobs; full aggregation serialized per target |
+| B04 | Synchronize POI text, category, destination, and coordinates | PostgreSQL → Qdrant | `UPSERT_POI_VECTOR` / `DELETE_POI_VECTOR`; latest text and payload |
+| B05 | Delete/anonymize account-related information | PostgreSQL + MongoDB | Atomically disable user and enqueue resumable `DELETE_USER` |
+| B06 | Reconcile vectors, ratings, deletions and job health | PostgreSQL + MongoDB + Qdrant | Periodic comparisons; enqueue missing repair work in `background_jobs` |
 
-Batch sizes, scheduling, and retry limits will be decided after implementation and tests.
+All retryable workflows share one PostgreSQL `background_jobs` table. Batch sizes, schedules, lease recovery and bounded retry limits will be validated during implementation. B06 compares vector IDs/content/payload, count/mean rating projections and deletion outcomes; it reports pending/failed/stuck jobs and the age of the oldest unfinished job. Full reconciliation is the fallback after cross-database failures; sampling alone cannot prove consistency.
 
 ## 4. Critical Access Patterns
 
@@ -80,7 +82,7 @@ Batch sizes, scheduling, and retry limits will be decided after implementation a
 
 Given a POI or destination ID, retrieve its name, description, type/category, location (where relevant), rating summary, and the most recent reviews. PostgreSQL supplies canonical tourist metadata and the derived rating summary; MongoDB supplies paginated review documents ordered by creation time.
 
-The initial MongoDB design uses an index on (target_type, target_id, created_at) (descending creation date). Reading only the latest N reviews should be evaluated first. A Subset Pattern is not part of the baseline architecture: a separate cached subset in MongoDB or the application layer would be considered only if benchmarks show the indexed query is insufficient. If adopted, its storage owner, invalidation process, and consistency policy must be documented.
+The initial MongoDB design uses an index on (target_type, target_id, created_at, _id) (descending creation date and ID for deterministic pagination). Reading only the latest N reviews should be evaluated first. A Subset Pattern is not part of the baseline architecture: a separate cached subset in MongoDB or the application layer would be considered only if benchmarks show the indexed query is insufficient. If adopted, its storage owner, invalidation process, and consistency policy must be documented.
 
 ### 4.2 Geographic search (W03)
 
@@ -98,8 +100,8 @@ The alternative to discuss in week 9 is PostGIS filtering first, followed by sem
 
 The initial strategy does not require training a collaborative-filtering model.
 
-1. Load user preferences and favorite POI IDs from PostgreSQL.
-2. Load a bounded set of recent, meaningful user interactions from MongoDB (e.g. viewed/saved POIs).
+1. Load user preferences and favorite POI IDs from PostgreSQL concurrently with the independent MongoDB read, using async-capable drivers (e.g. `asyncio.gather`).
+2. Load a bounded set of recent `poi_view` events from MongoDB; raw semantic-search query text does not feed the initial recommendation vector.
 3. Retrieve or look up the embeddings of the relevant POIs in Qdrant.
 4. Build a user-interest vector as a weighted mean of those embeddings; favorites receive a higher weight than recent views. Normalize the vector if appropriate for the selected similarity metric.
 5. Search Qdrant for similar POIs, exclude already-favorited items if required, and retrieve authoritative POI information from PostgreSQL.
@@ -110,13 +112,13 @@ Cold start: for users with no relevant interactions, use their explicitly select
 
 Store reviews as independent MongoDB documents, not as an ever-growing array within a parent document. Each includes user_id, target_type, target_id, rating, comment, created_at, and updated_at.
 
-Chosen baseline for derived ratings: after a review is created, modified, or deleted, recompute the affected target's rating_count and rating_average from the authoritative MongoDB review collection (aggregation) and then update the summary stored in PostgreSQL. This is simpler to reason about for edits/deletions than maintaining an incremental counter and sum across databases. The cost is additional aggregation work, so appropriate MongoDB indexing and performance measurements are necessary. Reconciliation jobs correct missed or out-of-order projection updates; a versioned/serialized per-target update process should prevent stale results overwriting newer ones.
+Chosen baseline for derived ratings: after a review is created, modified, or deleted in MongoDB, insert a PostgreSQL `REFRESH_RATING` job. The worker will recompute the affected target's rating_count and rating_average from the authoritative MongoDB review collection (aggregation) and then update the summary stored in PostgreSQL. This is simpler to reason about for edits/deletions than maintaining an incremental counter and sum across databases. The cost is additional aggregation work, so appropriate MongoDB indexing and performance measurements are necessary. Per-target serialized refreshes prevent stale results overwriting newer ones. If MongoDB succeeds but PostgreSQL job insertion fails, B06 must compare actual count/mean with stored summaries and enqueue repair. A persistent job does not make these two writes atomic.
 
 This is an eventually consistent projection. It is not an ACID transaction across MongoDB and PostgreSQL. If recomputation proves too expensive at scale, an incremental approach can be evaluated as an explicit later optimization.
 
 ### 4.6 Account deletion and public reviews (B05)
 
-Chosen baseline policy: delete the relational user profile, preferences, favorites, and identifiable activity history, while retaining public reviews with an anonymized author. Before removing the profile, update associated MongoDB reviews to a non-identifying author representation (e.g. user_id: null, author_display: "Deleted user"). Ensure deletions/retries are tracked and resumable so partial failures do not leave personal references behind.
+Chosen baseline policy: atomically mark the PostgreSQL user `deletion_pending` and insert `DELETE_USER` in `background_jobs`, blocking new user actions. The resumable worker anonymizes public MongoDB reviews (`user_id: null`; UI renders “Deleted user”), removes identifiable activity, removes favorites/preferences and finally physically deletes the profile. Retries and B06 verification cover partial failures; do not duplicate the author display name in review documents.
 
 Do not use the Extended Reference Pattern to copy mutable names/emails into reviews in the initial implementation. This reduces the work needed to anonymize data after account deletion. A user display name, if required for presentation, can be resolved by the application while the user exists; the deleted-user label is rendered for anonymized records.
 
@@ -127,6 +129,7 @@ This is a project design policy; any real deployment would need a separate priva
 ### 5.1 PostgreSQL
 
 - Canonical owners of users, destinations, POIs, favorites, preferences, and derived rating summaries.
+- `background_jobs` is the single durable queue for vector projection, rating refresh and user deletion. Catalog `deleted_at` fields and user `status` govern visibility and account disabling.
 - points_of_interest.destination_id is provisionally a foreign key to destinations.id (one destination per POI).
 - Candidate indexes: foreign-key paths, category/destination filters, and PostGIS spatial indexes.
 - Index effectiveness must be analyzed using realistic query plans and execution times.
@@ -139,12 +142,12 @@ This is a project design policy; any real deployment would need a separate priva
 - Subset Pattern: deferred; the baseline is paginated recent-review queries with an index.
 - Bucket Pattern: a possible optimization for the 5-million-event workload, not a default. Start with individual event documents; test whether time-based bucketing helps targeted queries without making writes/deletions unnecessarily complex.
 - Extended Reference Pattern: not selected initially, to avoid duplicated author identifiers/display names and their update/anonymization costs.
-- Candidate indexes: reviews(target_type, target_id, created_at) and activity_history(user_id, timestamp) (field names to be finalized).
+- Candidate indexes: reviews(target_type, target_id, created_at DESC, _id DESC), a partial review-author index, and activity_events(user_id, event_type, created_at DESC). A separate single-field TTL index applies the proposed 365-day activity retention; benchmark timestamps must respect that window.
 
 ### 5.3 Qdrant
 
 - Stores POI embedding vectors and derived payload fields needed for filters.
-- Proposed initial multilingual model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 (384-dimensional embeddings), suitable as a baseline for Portuguese and English descriptions/searches. Validate its effectiveness on representative bilingual queries before fixing the final collection schema; the same embedding model must be applied consistently to indexed content and queries.
+- Proposed initial multilingual model: intfloat/multilingual-e5-small (384-dimensional embeddings), suitable as a baseline for Portuguese and English descriptions/searches. Validate its effectiveness on representative bilingual queries before fixing the final collection schema; the same pinned model must be applied consistently with `passage: ` for indexed POI text and `query: ` for searches, as specified in `vector-model.md`.
 - Assess vector distance/similarity configuration, HNSW versus exact search, payload filtering, latency, and result quality.
 - Coordinate and category payload changes require idempotent upserts/synchronization from PostgreSQL.
 
@@ -157,23 +160,21 @@ This is a project design policy; any real deployment would need a separate priva
 
 ### 6.1 POI changes and deletion
 
-When POI text, category, destination, or coordinates change:
+When POI text, category, destination or coordinates change, commit the PostgreSQL canonical edit and `UPSERT_POI_VECTOR` job in the same transaction. Category-label or parent changes enqueue affected POIs. The worker serializes by POI, rereads current canonical text and full payload, writes Qdrant using the stable POI ID and marks completion only after acknowledgement. B06 detects missing vectors, payload-only drift, content/model mismatch and orphan points; no extra relational payload-hash columns or separate embedding queue are required.
 
-1. Update the canonical PostgreSQL record.
-2. Record that its vector/payload projection requires synchronization.
-3. Regenerate the embedding when the textual content changes; for metadata-only changes, update the Qdrant payload as appropriate.
-4. Perform an idempotent upsert in Qdrant using the same stable POI identifier.
-5. Retry failed synchronization and reconcile outstanding updates.
-
-Deleting a POI also requires removing its Qdrant point and handling dependent reviews and favorites. The deletion policy for reviews of deleted POIs remains a separate design decision.
+For POI/destination deletion, atomically set `deleted_at` and enqueue vector deletion. A deleted destination also hides its descendant POIs and schedules their vector removal. Public catalog/detail/recommendation reads require active POI and parent; MongoDB reviews stay stored but are hidden for deleted targets. Restores and physical catalog purge are outside the baseline. Favorites of hidden POIs are excluded from public reads.
 
 ### 6.2 Review changes
 
-MongoDB receives the authoritative review write. The backend then triggers a retryable full aggregation for the affected target and updates the PostgreSQL rating summary. The UI may temporarily display an older average; reconciliation is needed after failures or concurrent review changes.
+MongoDB receives the authoritative review write, then PostgreSQL receives `REFRESH_RATING` in `background_jobs`. The worker fully aggregates the affected target, rounds and updates the relational summary under per-target serialization. The UI may temporarily show older averages. If job insertion fails after the review succeeds, B06 compares actual aggregates, including zero-review cases, and creates repair work; retries of existing jobs alone cannot fix the missing entry.
 
 ### 6.3 User deletion
 
-The application initiates a resumable deletion/anonymization workflow: anonymize the user’s public reviews, remove identifiable MongoDB events, and remove the relational account and dependent favorites/preferences. Failures must be retried and checked. Public reviews remain attributed to “Deleted user,” without a live user reference.
+In one PostgreSQL transaction, mark the user `deletion_pending` and create `DELETE_USER`. The worker anonymizes public reviews, removes identifiable activity and relational dependents, then physically deletes the account. Steps are resumable and verified before job completion; B06 audits deletion outcomes and unfinished jobs. Public reviews display “Deleted user,” without a live user reference.
+
+### 6.4 Reproducibility and monitoring
+
+Propose Docker Compose with pinned dependencies and deterministic imports/synthetic generators using a fixed seed. Record dataset sources, sizes, skew and timestamp windows (including the activity TTL constraint). Monitor pending/failed/stuck jobs, last successful processing and oldest unfinished job age. Dataset loading, workers, reconciliation scripts and performance experiments remain to be implemented.
 
 ## 7. Indexing and Performance Evaluation (Part II.B)
 
@@ -197,8 +198,8 @@ Test multiple representative inputs/selectivities when possible and report repea
 4. Compare Qdrant payload geographic filtering with PostGIS-first candidate filtering for W04.
 5. Validate the selected multilingual embedding model with Portuguese/English examples before creating the final Qdrant schema.
 6. Determine event schema variants and whether Polymorphic/Bucket patterns provide measured benefits.
-7. Establish update ordering/versioning for rating-summary recomputation and vector synchronization.
-8. Define the policy for reviews attached to a deleted POI or destination.
+7. Validate per-target serialization, retry/lease parameters and reconciliation scheduling for the chosen single `background_jobs` queue.
+8. Validate the chosen logical catalog deletion policy: retained reviews are hidden through target/parent visibility checks; restore and physical purge are outside the baseline.
 9. Finalize dataset sources, synthetic-generation rules, benchmark environment, and load profiles.
 
 ## 9. References
