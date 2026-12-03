@@ -124,11 +124,11 @@ MongoDB query: filter `target_type`, `target_id`, sort `created_at DESC, _id DES
 
 ### 6.1 One durable PostgreSQL job table
 
-**Decision:** use a single PostgreSQL `background_jobs` table instead of separate embedding outboxes, `pending_rating_refresh`, and deletion queues. This is a **design decision for the Part I proposal**; its DDL/worker remain to be implemented.
+**Decision:** use a single PostgreSQL `background_jobs` table for embedding, rating and deletion jobs. The DDL and offline importer are implemented. The application worker is pending.
 
 | Field | Purpose |
 |---|---|
-| `id UUID PRIMARY KEY` | Stable job identity |
+| `id UUID PRIMARY KEY` | Generated identity for each newly enqueued job |
 | `job_type TEXT NOT NULL` | `UPSERT_POI_VECTOR`, `DELETE_POI_VECTOR`, `REFRESH_RATING`, `DELETE_USER` (extendable) |
 | `target_type TEXT NOT NULL` | `poi`, `destination`, or `user` as relevant |
 | `target_id UUID NOT NULL` | Canonical object identifier |
@@ -139,7 +139,7 @@ MongoDB query: filter `target_type`, `target_id`, sort `created_at DESC, _id DES
 | `last_error TEXT NULL` | Diagnostic information |
 | `created_at`, `updated_at TIMESTAMPTZ` | Auditing and backlog age |
 
-Index `(status, available_at, created_at)` for job polling, plus a target/type lookup for inspection and deduplication. Workers claim jobs transactionally (e.g. `FOR UPDATE SKIP LOCKED`), release or recover stale leases, retry with bounded backoff and record permanent failures for intervention. **One job table does not provide an atomic transaction with MongoDB or Qdrant.** Queue entries may be duplicated; handlers must be idempotent.
+Polling uses `(status, available_at, created_at)`. A partial unique index coalesces pending rows with equal `(job_type, target_type, target_id)`. Enqueue never reopens a processing or terminal row, and a new pending row can coexist with a processing row for the same target. Completion requires the exact claimed processing UUID. The importer acquires a transaction advisory lock for `tourism-job:<target_type>:<target_id>`, then claims, rereads canonical data and holds the lock through acknowledgment. Future workers must coordinate on that key across job types, including vector upserts and deletes, and prevent expired claim owners from writing late. After safe failure or abandonment recovery, retain the failed row and append a retry with bounded backoff or coalesce it with a pending successor. The cross-database writes remain eventually consistent and handlers must be idempotent.
 
 **Vector synchronization:** do not introduce `payload_hash` and `synced_payload_hash` columns. The job itself records the need to project updated canonical content **and payload**. The worker always rereads the current PostgreSQL POI (and its category/destination) and constructs canonical text plus the category/destination/geo payload. It uses stable Qdrant point IDs, serializes execution per target, and does not allow an old job to overwrite a newer projection. Any existing `content_hash`, `synced_content_hash`, or `embedding_synced_at` fields in the earlier relational draft are **optional diagnostic fields, not the reliability mechanism**; remove reliance on them in the revised ERD, DDL, and `vector-model.md`. Reconciliation compares both content and payload with active PostgreSQL records and repairs drift, including category-label changes and lost jobs.
 

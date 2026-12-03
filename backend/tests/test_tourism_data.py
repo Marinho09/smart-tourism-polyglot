@@ -1,8 +1,13 @@
+import os
+import subprocess
+import sys
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from itertools import islice
 
-from scripts.tourism_data import ENTITIES, PROFILES, Dataset
+from scripts.dataset_stats import measure
+from scripts.tourism_data import CATEGORIES, ENTITIES, PLACES, PROFILES, Dataset
 
 
 def dataset(profile="small", seed=2026):
@@ -50,6 +55,59 @@ class DatasetTests(unittest.TestCase):
         data = dataset("benchmark")
         self.assertEqual(data.sizes["events"], 5_000_000)
         self.assertEqual(len(list(islice(data.events(), 3))), 3)
+
+    def test_activity_and_review_extension_preserves_existing_prefix(self):
+        original = dataset()
+        extended = replace(original, sizes=original.sizes | {"reviews": 601, "events": 1201})
+        self.assertEqual(original.namespace, extended.namespace)
+        self.assertEqual(original.ids, extended.ids)
+        for entity in ("reviews", "events"):
+            self.assertEqual(original.document_prefix(entity), extended.document_prefix(entity))
+            self.assertEqual(list(getattr(original, entity)()),
+                             list(islice(getattr(extended, entity)(), original.sizes[entity])))
+
+    def test_geography_semantic_diversity_and_personalization(self):
+        for profile in PROFILES:
+            with self.subTest(profile=profile):
+                data = dataset(profile)
+                stats = measure(data, event_limit=50_000)
+                self.assertEqual(stats["city_categories"], len(PLACES) * len(CATEGORIES))
+                self.assertEqual(stats["city_categories"], stats["expected_city_categories"])
+                self.assertFalse(stats["missing_city_categories"])
+                self.assertGreaterEqual(stats["distinct_descriptions"] / stats["pois"], .9)
+                self.assertEqual(stats["distinct_centers"], data.sizes["destinations"])
+                self.assertLess(stats["furthest_poi_km"], 16)
+                for kind in ("favorites", "views"):
+                    share = stats[f"{kind}_matching"] / stats[f"{kind}_total"]
+                    self.assertTrue(.70 <= share <= .80, f"{kind} preference match: {share:.1%}")
+                rows = list(data.pois(dict(CATEGORIES)))
+                for row in rows:
+                    self.assertTrue(-180 <= row[5] <= 180 and -90 <= row[6] <= 90)
+                descriptions = " ".join(row[4].lower() for row in rows)
+                for term in (
+                    "praia atlântica", "praia fluvial", "freshwater beach", "famílias", "family-friendly",
+                    "tranquilo", "quiet", "comida tradicional portuguesa", "traditional portuguese food",
+                    "história local", "nature trails",
+                ):
+                    self.assertIn(term, descriptions)
+
+    def test_seed_changes_catalog_and_is_stable_across_processes(self):
+        command = """
+from datetime import UTC, datetime
+from hashlib import sha256
+from scripts.tourism_data import ENTITIES, PROFILES, Dataset, CATEGORIES
+import sys
+d = Dataset('small', int(sys.argv[1]), datetime(2026, 12, 3, tzinfo=UTC),
+            dict(zip(ENTITIES, PROFILES['small'])))
+rows = (list(d.destinations()), list(d.pois(dict(CATEGORIES))), list(d.events()), list(d.favorites()))
+print(sha256(repr(rows).encode()).hexdigest())
+"""
+        def digest(seed, hash_seed):
+            return subprocess.check_output([sys.executable, "-c", command, str(seed)],
+                                           env=os.environ | {"PYTHONHASHSEED": str(hash_seed)})
+
+        self.assertEqual(digest(2026, 1), digest(2026, 2))
+        self.assertNotEqual(digest(2026, 1), digest(2027, 1))
 
 
 if __name__ == "__main__":

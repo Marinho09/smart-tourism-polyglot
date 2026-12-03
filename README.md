@@ -78,6 +78,7 @@ expect these workload indexes:
 - `favorites_poi_idx`
 - `background_jobs_poll_idx`
 - `background_jobs_target_idx`
+- `background_jobs_pending_uniq`
 
 If you started the earlier extension-only draft and confirmed that PostGIS is
 enabled and none of the seven application tables exists, apply the schema once
@@ -85,6 +86,30 @@ to that existing volume, then repeat the verification commands.
 
 ```powershell
 docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U $pgUser -d $pgDb -f /docker-entrypoint-initdb.d/20-schema.sql
+```
+
+### Upgrade an existing PostgreSQL volume
+
+Apply migration `001_pending_jobs.sql` before using the revised importer on an
+existing stack. The migration is repeatable and retains all existing job IDs
+and states. If it reports duplicate pending groups, it rolls back. Inspect the
+groups and resolve their disposition before applying it again.
+
+```powershell
+docker compose up -d --wait postgres
+$pgUser = docker compose exec -T postgres printenv POSTGRES_USER
+$pgDb = docker compose exec -T postgres printenv POSTGRES_DB
+docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U $pgUser -d $pgDb -f /opt/tourism/migrations/001_pending_jobs.sql
+```
+
+To find conflicts in `psql`:
+
+```sql
+SELECT job_type, target_type, target_id, array_agg(id ORDER BY created_at, id) AS pending_ids
+FROM background_jobs
+WHERE status = 'pending'
+GROUP BY job_type, target_type, target_id
+HAVING count(*) > 1;
 ```
 
 ### Stop and restart
@@ -175,22 +200,48 @@ Um comando gera, importa, projeta e verifica o perfil de desenvolvimento:
 | `small` (predefinido) | 10 | 100 | 100 | 500 | 1 000 | 100 |
 | `benchmark` | 300 | 20 000 | 50 000 | 500 000 | 5 000 000 | 20 000 |
 
-O comando lê a configuração do Compose a partir de `.env` e aceita
-as mesmas variáveis no processo, incluindo os portos publicados. Se repetires
-a execução com o mesmo perfil, dimensões, `--seed` e `--as-of`, os IDs e dados
-gerados são iguais. A seed predefinida é `2026` e a data de referência é
-`2026-12-03` (UTC). Os eventos cobrem os 60 dias anteriores e a data fica limitada
-aos últimos 305 dias para respeitar o TTL. Quando a data predefinida envelhecer,
-escolhe outra com `--as-of AAAA-MM-DD`. Mudar a seed, a data ou as dimensões
-cria outro conjunto de IDs. Para comparar volumes totais em benchmark, usa
-volumes dedicados a cada configuração.
+O comando lê a configuração do Compose a partir de `.env` e aceita as mesmas
+variáveis no processo, incluindo os portos publicados. O perfil, a seed, a
+data de referência e as dimensões de destinos, POIs e utilizadores identificam
+o catálogo. Alterar estas dimensões muda a distribuição de referências, pelo
+que define um catálogo distinto. Alterar apenas `--reviews` ou `--events`
+mantém os IDs e a parte já gerada da sequência. Aumentar estes limites acrescenta
+documentos. Diminuí-los verifica apenas o prefixo pedido e preserva os documentos
+adicionais. Os ratings abrangem sempre todas as reviews dos alvos no MongoDB.
+
+A seed predefinida é `2026` e a data de referência é `2026-12-03` (UTC).
+Os eventos cobrem os 60 dias anteriores e a data fica limitada aos últimos
+305 dias para respeitar o TTL. Quando a data predefinida envelhecer, escolhe
+outra com `--as-of AAAA-MM-DD`.
 
 Todos os perfis, comentários, nomes de POIs e atividades são sintéticos.
-Os destinos partem de dez centros aproximados de cidades portuguesas. Os POIs
-usam desvios geográficos determinísticos e descrições em português ou inglês.
-Os emails usam `example.invalid`. A seleção de alvos de reviews e de
-utilizadores e POIs de eventos favorece os primeiros IDs para gerar concentração.
-Não há dados pessoais reais nem dependência de um dataset externo.
+Os destinos partem de dez cidades portuguesas, com coordenadas distintas por
+zona. As seis categorias aparecem em todas as cidades nos dois perfis de
+referência. As praias usam pontos de referência costeiros ou de água doce da
+região. As descrições em português e inglês combinam atributos compatíveis
+com a categoria. Cinco perfis de interesse orientam cerca de 75% dos favoritos
+e das visualizações de POIs, com margem para exploração. Os alvos de reviews e
+os utilizadores de eventos mantêm uma distribuição concentrada. Os emails usam
+`example.invalid` e o dataset é inteiramente sintético.
+
+### Isolar o dataset revisto
+
+O gerador v2 alterou o catálogo e as interações, pelo que tem um namespace
+próprio. Se já carregaste o dataset v1, mantém os volumes anteriores e usa um
+novo projeto Compose para o v2. O importador recusa catálogos que ainda
+contêm as descrições de destino do gerador v1. Usa sempre volumes separados
+para v1 e v2, incluindo quando o catálogo antigo foi editado.
+
+```powershell
+$env:COMPOSE_PROJECT_NAME = 'tourism-dataset-v2'
+$env:POSTGRES_PORT = '25432'
+$env:MONGO_PORT = '47017'
+$env:QDRANT_HTTP_PORT = '26333'
+$env:QDRANT_GRPC_PORT = '26334'
+docker compose up -d --wait --wait-timeout 180
+./scripts/storage.ps1
+./.venv/Scripts/python -m scripts.ingest
+```
 
 ### Benchmark por fases
 
@@ -218,16 +269,21 @@ o E5 com prefixo `passage: `, normalização e 384 dimensões. O download inicia
 dos pesos é de aproximadamente 471 MB.
 [Modelo E5 e revisão fixada](https://huggingface.co/intfloat/multilingual-e5-small/tree/fd1525a9fd15316a2d503bf26ab031a61d056e98)
 
-O importador usa a fila PostgreSQL existente para os trabalhos deste conjunto
-de dados e processa-os diretamente durante a ingestão. Os trabalhos de vetor
-ficam pendentes até à confirmação do Qdrant. Corre o carregador num ambiente
-de desenvolvimento sem escritores concorrentes sobre este conjunto.
+O importador usa a fila PostgreSQL existente. Cada criação recebe um novo UUID,
+com deduplicação apenas de trabalhos pendentes do mesmo tipo e alvo. O importador
+obtém um lock por alvo, reclama o trabalho e confirma apenas o UUID reclamado.
+Em caso de erro, a transação do importador é revertida e a próxima execução pode
+processar o trabalho pendente. Se o Qdrant já confirmou a escrita, o importador
+reconhece o vetor persistido na repetição. Usa o carregador num ambiente de
+desenvolvimento sem escritores concorrentes sobre este conjunto.
 
 ### Verificação independente
 
 ```powershell
 ./.venv/Scripts/python -m scripts.ingest --phase verify
 ./.venv/Scripts/python -m unittest discover -s backend/tests
+./.venv/Scripts/python -m scripts.dataset_stats --profile small
+./.venv/Scripts/python -m scripts.dataset_stats --profile benchmark
 ```
 
 Usa os parâmetros do carregamento na verificação independente. A fase confirma
@@ -235,3 +291,22 @@ as referências e os documentos esperados em MongoDB, as preferências, favorito
 e projeções de ratings em PostgreSQL, e os IDs, vetores, geografias e fingerprints
 dos POIs esperados em Qdrant. Verifica o conjunto gerado e permite que outros
 conjuntos coexistam nas três bases.
+
+Os testes de integração da fila exigem as variáveis de ligação PostgreSQL no
+processo e um servidor de teste. Define `JOBS_TEST_DATABASE` com um nome novo
+iniciado por `jobs_test_` e executa
+`python -m unittest discover -s backend/tests -p test_background_jobs.py -v`.
+O teste cria a base indicada e conserva-a para inspeção.
+Para repetir automaticamente a ingestão `small` com duas dimensões de lote,
+usa um projeto Compose isolado e inicializado. Exporta as variáveis de ligação
+no processo, define `RUN_INGEST_INTEGRATION=1` e executa
+`python -m unittest discover -s backend/tests -p test_ingest_integration.py -v`.
+O teste usa a seed `3101` e compara as contagens exatas e os IDs dos vetores.
+
+Com a seed de referência, a geração produziu os seguintes valores antes da
+importação. São estatísticas dos dados sintéticos, sem medições de desempenho.
+
+| Perfil | Cidade × categoria | Descrições distintas | Centros distintos | Favoritos nas preferências | Visualizações nas preferências |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `small` | 60/60 | 100/100 | 10/10 | 232/300 (77,33%) | 593/800 (74,13%) |
+| `benchmark` | 60/60 | 19 570/20 000 | 300/300 | 112 542/150 000 (75,03%) | 3 001 585/4 000 000 (75,04%) |

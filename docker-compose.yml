@@ -25,6 +25,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ./database/relational/migrations
+        target: /opt/tourism/migrations
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
       test:
         - CMD-SHELL

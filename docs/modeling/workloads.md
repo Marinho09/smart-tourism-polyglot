@@ -74,7 +74,7 @@ The p95 targets refer to end-to-end application request latency under a defined 
 | B05 | Delete/anonymize account-related information | PostgreSQL + MongoDB | Atomically disable user and enqueue resumable `DELETE_USER` |
 | B06 | Reconcile vectors, ratings, deletions and job health | PostgreSQL + MongoDB + Qdrant | Periodic comparisons; enqueue missing repair work in `background_jobs` |
 
-All retryable workflows share one PostgreSQL `background_jobs` table. Batch sizes, schedules, lease recovery and bounded retry limits will be validated during implementation. B06 compares vector IDs/content/payload, count/mean rating projections and deletion outcomes; it reports pending/failed/stuck jobs and the age of the oldest unfinished job. Full reconciliation is the fallback after cross-database failures; sampling alone cannot prove consistency.
+All retryable workflows share one PostgreSQL `background_jobs` table. Each new job has its own UUID. Enqueue coalesces only matching pending work, so a change arriving during processing can leave a newer pending job. Handlers serialize by target, reread current data and acknowledge only their claimed UUID. A retry preserves the failed attempt and can coalesce with a pending successor. The future worker still needs lease recovery and bounded retry limits. B06 compares vector IDs, content and payload, rating projections and deletion outcomes. It reports pending, failed and stuck jobs and the age of the oldest unfinished job. Full reconciliation is the fallback after cross-database failures.
 
 ## 4. Critical Access Patterns
 

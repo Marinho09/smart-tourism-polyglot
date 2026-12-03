@@ -9,7 +9,6 @@ from hashlib import sha256
 from itertools import batched
 from math import isclose, isfinite
 from pathlib import Path
-from uuid import uuid5
 
 import psycopg
 from bson import ObjectId
@@ -17,6 +16,7 @@ from dotenv import load_dotenv
 from pymongo import MongoClient, UpdateOne
 
 from database.vector import init as qdrant
+from scripts import background_jobs as jobs
 from scripts.tourism_data import CATEGORIES, ENTITIES, PROFILES, Dataset
 
 MODEL = "intfloat/multilingual-e5-small"
@@ -45,50 +45,40 @@ def catalog(pg, data, batch_size):
                 SELECT id, name, email, stamp, stamp
                 FROM (VALUES (%s::uuid, %s, %s, %s::timestamptz)) AS input(id, name, email, stamp)
                 ON CONFLICT (id) DO NOTHING""", data.users()),
-            (f"""INSERT INTO points_of_interest(id, destination_id, category_id, name, description, location, created_at, updated_at)
-                 SELECT id, destination, category, name, description, location, stamp, stamp
-                 FROM (VALUES (%s::uuid, %s::uuid, %s::smallint, %s, %s, {POINT}, %s::timestamptz))
-                 AS input(id, destination, category, name, description, location, stamp)
-                 ON CONFLICT (id) DO NOTHING""", data.pois(category_ids)),
+        )
+        for statement, rows in imports:
+            for batch in batched(rows, batch_size):
+                cursor.executemany(statement, batch)
+        for batch in batched(data.pois(category_ids), batch_size):
+            cursor.executemany(
+                f"""INSERT INTO points_of_interest(id, destination_id, category_id, name, description, location, created_at, updated_at)
+                    SELECT id, destination, category, name, description, location, stamp, stamp
+                    FROM (VALUES (%s::uuid, %s::uuid, %s::smallint, %s, %s, {POINT}, %s::timestamptz))
+                    AS input(id, destination, category, name, description, location, stamp)
+                    ON CONFLICT (id) DO NOTHING RETURNING id""", batch, returning=True,
+            )
+            inserted = []
+            while True:
+                inserted.extend(row[0] for row in cursor)
+                if not cursor.nextset():
+                    break
+            jobs.enqueue(cursor, VECTOR_JOB, "poi", inserted)
+        associations = (
             ("""INSERT INTO user_preferences(user_id, category_id, created_at)
                 VALUES (%s, %s, %s) ON CONFLICT (user_id, category_id) DO NOTHING""",
              data.preferences(category_ids)),
             ("""INSERT INTO favorites(user_id, poi_id, created_at)
                 VALUES (%s, %s, %s) ON CONFLICT (user_id, poi_id) DO NOTHING""", data.favorites()),
         )
-        for statement, rows in imports:
+        for statement, rows in associations:
             for batch in batched(rows, batch_size):
                 cursor.executemany(statement, batch)
-        for ids in batched(data.ids["pois"], batch_size):
-            enqueue(cursor, data, VECTOR_JOB, "poi", ids)
 
 
 def categories(pg):
     rows = dict(pg.execute("SELECT slug, id FROM categories WHERE slug = ANY(%s)",
                            ([category[0] for category in CATEGORIES],)).fetchall())
     return {slug: rows[slug] for slug, *_ in CATEGORIES}
-
-
-def enqueue(cursor, data, kind, target_type, ids, *, reopen=False):
-    conflict = """DO UPDATE SET status = 'pending', locked_at = NULL, updated_at = now()
-                  WHERE background_jobs.status <> 'pending'""" if reopen else "DO NOTHING"
-    cursor.executemany(
-        f"""INSERT INTO background_jobs(id, job_type, target_type, target_id)
-            VALUES (%s, %s, %s, %s) ON CONFLICT (id) {conflict}""",
-        [(job_id(data, kind, target_type, target), kind, target_type, target) for target in ids],
-    )
-
-
-def job_id(data, kind, target_type, target):
-    return uuid5(data.namespace, f"{kind}:{target_type}:{target}")
-
-
-def complete(cursor, data, kind, target_type, ids):
-    cursor.execute(
-        """UPDATE background_jobs SET status = 'completed', locked_at = NULL, last_error = NULL, updated_at = now()
-           WHERE id = ANY(%s) AND status <> 'completed'""",
-        ([job_id(data, kind, target_type, target) for target in ids],),
-    )
 
 
 def ensure_active(pg, data, batch_size):
@@ -119,42 +109,52 @@ def ingest_documents(collection, data, entity, batch_size):
         ], ordered=False)
 
 
-def rating_rows(pg, reviews, data, batch_size):
+def rating_batch(pg, reviews, target_type, table, ids):
+    aggregates = {
+        row["_id"]: (row["count"], (Decimal(row["total"]) / row["count"]).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP))
+        for row in reviews.aggregate([
+            {"$match": {"target_type": target_type, "target_id": {"$in": list(map(str, ids))}}},
+            {"$group": {"_id": "$target_id", "count": {"$sum": 1}, "total": {"$sum": "$rating"}}},
+        ])
+    }
+    return [
+        (identifier, (count, average), aggregates.get(str(identifier), (0, None)), updated)
+        for identifier, count, average, updated in pg.execute(
+            f"SELECT id, rating_count, rating_average, ratings_updated_at FROM {table} WHERE id = ANY(%s)",
+            (list(ids),),
+        )
+    ]
+
+
+def target_batches(data, batch_size):
     for target_type, (table, entity) in TARGET_TABLES.items():
         for ids in batched(data.ids[entity], batch_size):
-            aggregates = {
-                row["_id"]: (row["count"], (Decimal(row["total"]) / row["count"]).quantize(
-                    Decimal("0.01"), rounding=ROUND_HALF_UP))
-                for row in reviews.aggregate([
-                    {"$match": {"target_type": target_type, "target_id": {"$in": list(map(str, ids))}}},
-                    {"$group": {"_id": "$target_id", "count": {"$sum": 1}, "total": {"$sum": "$rating"}}},
-                ])
-            }
-            rows = pg.execute(
-                f"SELECT id, rating_count, rating_average, ratings_updated_at FROM {table} WHERE id = ANY(%s)",
-                (list(ids),),
-            ).fetchall()
-            yield target_type, table, [
-                (identifier, (count, average), aggregates.get(str(identifier), (0, None)), updated)
-                for identifier, count, average, updated in rows
-            ]
+            yield target_type, table, ids
 
 
 def project_ratings(pg, reviews, data, batch_size):
-    for target_type, table, rows in rating_rows(pg, reviews, data, batch_size):
-        complete_ids = completed_jobs(pg, data, RATING_JOB, target_type, [row[0] for row in rows])
-        changes = [(count, average, identifier) for identifier, current, (count, average), updated in rows
-                   if current != (count, average) or updated is None]
-        ids = {row[2] for row in changes} | {row[0] for row in rows if row[0] not in complete_ids}
-        if not ids:
-            continue
+    for target_type, table, ids in target_batches(data, batch_size):
+        complete_ids = jobs.targets(pg, RATING_JOB, target_type, ids, "completed")
+        rows = rating_batch(pg, reviews, target_type, table, ids)
+        repairs = {identifier for identifier, current, expected, updated in rows
+                   if current != expected or updated is None or identifier not in complete_ids}
+        if repairs:
+            with pg.transaction(), pg.cursor() as cursor:
+                jobs.enqueue(cursor, RATING_JOB, target_type, repairs)
         with pg.transaction(), pg.cursor() as cursor:
-            enqueue(cursor, data, RATING_JOB, target_type, ids, reopen=True)
+            jobs.lock_targets(cursor, target_type, ids)
+            claimed = jobs.claim(cursor, RATING_JOB, target_type, ids)
+            if not claimed:
+                continue
+            rows = rating_batch(pg, reviews, target_type, table, claimed)
+            changes = [(count, average, identifier) for identifier, current, (count, average), updated in rows
+                       if current != (count, average) or updated is None]
             cursor.executemany(
                 f"""UPDATE {table} SET rating_count = %s, rating_average = %s, ratings_updated_at = now()
                     WHERE id = %s""", changes,
             )
-            complete(cursor, data, RATING_JOB, target_type, ids)
+            jobs.complete(cursor, claimed)
 
 
 def vector_inputs(pg, ids):
@@ -205,35 +205,40 @@ def project_vectors(pg, data, batch_size, embedding_batch_size):
     for ids in batched(data.ids["pois"], batch_size):
         inputs = vector_inputs(pg, ids)
         existing = retrieve_vectors(ids)
-        changes = [(identifier, text, payload) for identifier, text, payload in inputs
-                   if needs_vector(existing.get(str(identifier)), payload)]
-        if changes:
+        completed = jobs.targets(pg, VECTOR_JOB, "poi", ids, "completed")
+        repairs = [identifier for identifier, _, payload in inputs
+                   if needs_vector(existing.get(str(identifier)), payload) or identifier not in completed]
+        if repairs:
             with pg.transaction(), pg.cursor() as cursor:
-                enqueue(cursor, data, VECTOR_JOB, "poi", [row[0] for row in changes], reopen=True)
-            if model is None:
-                from sentence_transformers import SentenceTransformer
+                jobs.enqueue(cursor, VECTOR_JOB, "poi", repairs)
+        pending = jobs.targets(pg, VECTOR_JOB, "poi", ids, "pending")
+        for batch in batched(sorted(pending), embedding_batch_size):
+            with pg.transaction(), pg.cursor() as cursor:
+                jobs.lock_targets(cursor, "poi", batch)
+                claimed = jobs.claim(cursor, VECTOR_JOB, "poi", batch)
+                if not claimed:
+                    continue
+                current = retrieve_vectors(claimed)
+                changes = [(identifier, text, payload) for identifier, text, payload in vector_inputs(pg, claimed)
+                           if needs_vector(current.get(str(identifier)), payload)]
+                if changes:
+                    if model is None:
+                        from sentence_transformers import SentenceTransformer
 
-                model = SentenceTransformer(MODEL, revision=MODEL_REVISION, device="cpu",
-                                            model_kwargs={"use_safetensors": True})
-                model.max_seq_length = 512
-            for batch in batched(changes, embedding_batch_size):
-                vectors = model.encode([row[1] for row in batch], batch_size=embedding_batch_size,
-                                       normalize_embeddings=True, show_progress_bar=False).tolist()
-                points = []
-                for (identifier, _, payload), vector in zip(batch, vectors, strict=True):
-                    if not valid_vector(vector):
-                        raise RuntimeError(f"E5 produced an invalid vector for {identifier}")
-                    points.append({"id": str(identifier), "vector": vector, "payload": payload})
-                result = qdrant.request("PUT", qdrant.COLLECTION + "/points?wait=true", {"points": points})
-                if result["status"] != "completed":
-                    raise RuntimeError(f"Qdrant upsert did not complete: {result['status']}")
-                with pg.transaction(), pg.cursor() as cursor:
-                    complete(cursor, data, VECTOR_JOB, "poi", [row[0] for row in batch])
-        unfinished = set(ids) - completed_jobs(pg, data, VECTOR_JOB, "poi", ids)
-        if unfinished:
-            with pg.transaction(), pg.cursor() as cursor:
-                enqueue(cursor, data, VECTOR_JOB, "poi", unfinished)
-                complete(cursor, data, VECTOR_JOB, "poi", unfinished)
+                        model = SentenceTransformer(MODEL, revision=MODEL_REVISION, device="cpu",
+                                                    model_kwargs={"use_safetensors": True})
+                        model.max_seq_length = 512
+                    vectors = model.encode([row[1] for row in changes], batch_size=embedding_batch_size,
+                                           normalize_embeddings=True, show_progress_bar=False).tolist()
+                    points = []
+                    for (identifier, _, payload), vector in zip(changes, vectors, strict=True):
+                        if not valid_vector(vector):
+                            raise RuntimeError(f"E5 produced an invalid vector for {identifier}")
+                        points.append({"id": str(identifier), "vector": vector, "payload": payload})
+                    result = qdrant.request("PUT", qdrant.COLLECTION + "/points?wait=true", {"points": points})
+                    if result["status"] != "completed":
+                        raise RuntimeError(f"Qdrant upsert did not complete: {result['status']}")
+                jobs.complete(cursor, claimed)
 
 
 def verify_documents(collection, data, entity, batch_size):
@@ -243,19 +248,6 @@ def verify_documents(collection, data, entity, batch_size):
         if actual != expected:
             bad = next(identifier for identifier, doc in expected.items() if actual.get(identifier) != doc)
             raise RuntimeError(f"Missing or inconsistent {entity} document {bad}")
-    prefix = data.document_prefix(entity)
-    count = collection.count_documents({"_id": {
-        "$gte": ObjectId(prefix + bytes(4)), "$lte": ObjectId(prefix + b"\xff" * 4),
-    }})
-    if count != data.sizes[entity]:
-        raise RuntimeError(f"Unexpected {entity} count: {count}")
-
-
-def completed_jobs(pg, data, kind, target_type, ids):
-    jobs = [job_id(data, kind, target_type, identifier) for identifier in ids]
-    return {row[0] for row in pg.execute(
-        "SELECT target_id FROM background_jobs WHERE id = ANY(%s) AND status = 'completed'", (jobs,),
-    )}
 
 
 def verify(pg, mongo, data, batch_size):
@@ -277,7 +269,8 @@ def verify(pg, mongo, data, batch_size):
                 raise RuntimeError(f"Inconsistent PostgreSQL dataset associations in {table}")
     for entity, collection in (("reviews", mongo.reviews), ("events", mongo.activity_events)):
         verify_documents(collection, data, entity, batch_size)
-    for _, table, rows in rating_rows(pg, mongo.reviews, data, batch_size):
+    for target_type, table, ids in target_batches(data, batch_size):
+        rows = rating_batch(pg, mongo.reviews, target_type, table, ids)
         for identifier, current, expected, updated in rows:
             if current != expected or updated is None:
                 raise RuntimeError(f"Rating projection differs from MongoDB for {table}/{identifier}")
@@ -292,7 +285,7 @@ def verify(pg, mongo, data, batch_size):
         (RATING_JOB, "destination", "destinations"),
     ):
         for ids in batched(data.ids[entity], batch_size):
-            if completed_jobs(pg, data, kind, target_type, ids) != set(ids):
+            if jobs.targets(pg, kind, target_type, ids, "completed") != set(ids):
                 raise RuntimeError(f"Missing or incomplete {kind} jobs for {target_type}")
     for name in ENTITIES:
         print(f"  {name}: {data.sizes[name]:,}")
@@ -357,6 +350,11 @@ def run(args, data):
         locked, = pg.execute("SELECT pg_try_advisory_lock(384202603)").fetchone()
         if not locked:
             raise RuntimeError("Another tourism ingestion or verification is running.")
+        if pg.execute("SELECT to_regclass('public.background_jobs_pending_uniq')").fetchone()[0] is None:
+            raise RuntimeError("Apply PostgreSQL migration 001_pending_jobs.sql before ingestion.")
+        if pg.execute("SELECT EXISTS (SELECT 1 FROM destinations WHERE description LIKE %s)",
+                      ("Roteiro sintético de %.",)).fetchone()[0]:
+            raise RuntimeError("Legacy tourism fixtures found. Use an isolated Compose project for dataset v2.")
         if set(phases) & {"reviews", "events", "verify"}:
             client = stack.enter_context(mongo_connect())
             mongo = client[setting("MONGO_APP_DATABASE", "smart_tourism")]

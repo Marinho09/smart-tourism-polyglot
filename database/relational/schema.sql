@@ -96,5 +96,8 @@ CREATE INDEX background_jobs_poll_idx
     ON background_jobs (status, available_at, created_at);
 CREATE INDEX background_jobs_target_idx
     ON background_jobs (job_type, target_type, target_id);
+CREATE UNIQUE INDEX background_jobs_pending_uniq
+    ON background_jobs (job_type, target_type, target_id)
+    WHERE status = 'pending';
 
 COMMIT;
