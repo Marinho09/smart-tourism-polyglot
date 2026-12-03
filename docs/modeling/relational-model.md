@@ -17,6 +17,8 @@ The design follows the TABDD modeling sequence: entities → workloads → relat
 erDiagram
     USERS ||--o{ FAVORITES : saves
     POINTS_OF_INTEREST ||--o{ FAVORITES : is_saved_in
+    USERS ||--o{ DESTINATION_FAVORITES : saves
+    DESTINATIONS ||--o{ DESTINATION_FAVORITES : is_saved_in
     USERS ||--o{ USER_PREFERENCES : selects
     CATEGORIES ||--o{ USER_PREFERENCES : is_selected_in
     DESTINATIONS ||--o{ POINTS_OF_INTEREST : contains
@@ -86,6 +88,11 @@ erDiagram
         uuid poi_id PK,FK
         timestamptz created_at
     }
+    DESTINATION_FAVORITES {
+        uuid user_id PK,FK
+        uuid destination_id PK,FK
+        timestamptz created_at
+    }
 ```
 
 **Important:** The diagram represents *only* the relational database. `Review` and `ActivityEvent` are MongoDB documents that hold stable IDs referencing users and POIs/destinations. Qdrant points use the POI UUID as a stable external identifier (or an equivalent deterministic ID mapping). These are **cross-database references**, not SQL foreign keys.
@@ -100,6 +107,7 @@ erDiagram
 | `points_of_interest` | `id UUID` | `destination_id`, `category_id`, `name`, `description`, `location`, `deleted_at`, derived ratings, timestamps | Each POI belongs to exactly one destination and one primary category |
 | `user_preferences` | (`user_id`, `category_id`) | `created_at` | N:M users ↔ categories; no duplicate preference |
 | `favorites` | (`user_id`, `poi_id`) | `created_at` | N:M users ↔ POIs; no duplicate favorite |
+| `destination_favorites` | (`user_id`, `destination_id`) | `created_at` | N:M users ↔ destinations; repeated saves coalesce |
 | `background_jobs` | `id UUID` | `job_type`, `target_type`, `target_id`, `status`, `attempts`, `available_at`, `locked_at`, `last_error`, timestamps | One durable queue for retryable workflows; target IDs are logical references, not FKs |
 
 **Lifecycle:** `users.status TEXT NOT NULL DEFAULT 'active'` accepts `active` or `deletion_pending`. Pending users cannot perform new actions. `destinations.deleted_at` and `points_of_interest.deleted_at` are nullable `TIMESTAMPTZ`: public reads require an undeleted POI and undeleted parent destination. Favorites can remain stored for logically deleted POIs but are excluded from public reads; account deletion removes the user's favorites/preferences. Restoring catalog records is outside the baseline.
@@ -137,7 +145,7 @@ PostgreSQL catalog edits and their jobs commit in the same transaction. Marking 
 
 1. **Destination 1:N POI:** each POI references exactly one destination with `destination_id NOT NULL`; a destination may have zero POIs. This simplifies W01/W02 and avoids ambiguous ownership. If cross-city/overlapping destinations become necessary, replace it with an association table; this is deliberately **not** in the initial scope.
 2. **Category 1:N POI:** a POI has one **primary** category (museum, park, restaurant, etc.). Multi-category tagging is deferred; if needed, introduce `poi_categories` N:M.
-3. **User N:M POI via favorites:** composite key (`user_id`, `poi_id`) avoids duplicates and supports W06.
+3. **User N:M favourites:** `favorites(user_id, poi_id)` provides the existing POI recommendation signal. W06 exposes `destination_favorites(user_id, destination_id)` for saved destinations. Both composite keys prevent duplicates. Migration `002_destination_favorites.sql` preserves previous POI favourites.
 4. **User N:M Category via user_preferences:** a preference is an explicitly chosen category rather than an opaque profile field. This provides referential integrity and supports category-based cold-start recommendations (W07/W05).
 5. **Review → destination or POI:** review documents in MongoDB contain `target_type` (`destination` or `poi`) plus `target_id`. The application validates their targets in PostgreSQL; there is no cross-database FK. A destination review is not automatically a review of its POIs, or vice versa.
 6. **User → activity event:** events in MongoDB reference `user_id`; event-specific POI references are optional and depend on event type.

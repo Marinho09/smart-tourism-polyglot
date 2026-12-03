@@ -17,11 +17,10 @@ from dotenv import load_dotenv
 from pymongo import MongoClient, UpdateOne
 
 from database.vector import init as qdrant
+from backend.app.embeddings import MODEL, MODEL_REVISION, MODEL_VERSION, embedding_model
 from scripts import background_jobs as jobs
 from scripts.tourism_data import CATEGORIES, ENTITIES, PROFILES, Dataset
 
-MODEL = "intfloat/multilingual-e5-small"
-MODEL_REVISION = "fd1525a9fd15316a2d503bf26ab031a61d056e98"
 TEMPLATE = "v1"
 PHASES = ("catalog", "reviews", "events", "vectors", "verify")
 TARGET_TABLES = {"destination": ("destinations", "destinations"), "poi": ("points_of_interest", "pois")}
@@ -176,7 +175,7 @@ def vector_inputs(pg, ids):
         payload = {
             "poi_id": str(identifier), "destination_id": str(destination), "category_id": category,
             "location": {"lat": lat, "lon": lon}, "content_hash": sha256(text.encode("utf-8")).hexdigest(),
-            "model_version": f"multilingual-e5-small@{MODEL_REVISION}", "text_template_version": TEMPLATE,
+            "model_version": MODEL_VERSION, "text_template_version": TEMPLATE,
         }
         inputs.append((identifier, "passage: " + text, payload))
     return inputs
@@ -193,15 +192,6 @@ def valid_vector(vector):
     return (isinstance(vector, list) and len(vector) == qdrant.VECTOR_CONFIG["size"]
             and all(isinstance(value, (int, float)) and isfinite(value) for value in vector)
             and isclose(sum(value * value for value in vector), 1.0, abs_tol=0.001))
-
-
-def embedding_model():
-    from sentence_transformers import SentenceTransformer
-
-    model = SentenceTransformer(MODEL, revision=MODEL_REVISION, device="cpu",
-                                model_kwargs={"use_safetensors": True})
-    model.max_seq_length = 512
-    return model
 
 
 def needs_vector(point, payload):

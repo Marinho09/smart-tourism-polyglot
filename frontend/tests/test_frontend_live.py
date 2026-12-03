@@ -1,0 +1,63 @@
+import os
+import unittest
+from pathlib import Path
+
+from streamlit.testing.v1 import AppTest
+
+from frontend.api import ApiClient, api_url, demo_users
+
+APP = Path(__file__).resolve().parents[1] / "app.py"
+
+
+def labeled(elements, label):
+    return next(element for element in elements if element.label == label)
+
+
+@unittest.skipUnless(os.getenv("RUN_FRONTEND_INTEGRATION") == "1", "Requires running FastAPI and the small dataset")
+class FrontendLiveTests(unittest.TestCase):
+    def test_all_views_against_fastapi(self):
+        profiles = demo_users(os.getenv("TOURISM_DEMO_USERS"))
+        self.assertTrue(profiles, "Configure at least one seeded demo user for the live test")
+        app = AppTest.from_file(str(APP), default_timeout=150).run()
+        self.assert_ready(app)
+        self.assertIn("Showing 1–8", [caption.value for caption in app.caption])
+        app.button(key="explore_query:next").click().run()
+        self.assert_ready(app)
+        self.assertIn("Showing 9–16", [caption.value for caption in app.caption])
+
+        api = ApiClient(api_url())
+        destinations, categories = api.destinations(), api.categories()
+        labeled(app.selectbox, "Destination").select(min(destinations, key=destinations.get))
+        labeled(app.selectbox, "Category").select(min(categories, key=categories.get))
+        labeled(app.button, "Apply filters").click().run()
+        self.assert_ready(app)
+        labeled(app.button, "View details").click().run()
+        self.assert_ready(app)
+        self.assertEqual(app.radio(key="navigation").value, "POI Details")
+        self.assertIn("Recent reviews", [header.value for header in app.subheader])
+        self.assertTrue(any("Latitude" in caption.value for caption in app.caption))
+
+        app.radio(key="navigation").set_value("Nearby Places").run()
+        labeled(app.button, "Find nearby places").click().run()
+        self.assert_ready(app)
+        self.assertTrue(any("away" in caption.value for caption in app.caption))
+
+        app.radio(key="navigation").set_value("Semantic Search").run()
+        app.checkbox(key="semantic_geo").check().run()
+        app.text_input(key="semantic_text").set_value("Museus tranquilos no Porto")
+        labeled(app.button, "Search").click().run()
+        self.assert_ready(app)
+        self.assertTrue(any("Similarity" in caption.value for caption in app.caption))
+
+        app.radio(key="navigation").set_value("For You").run()
+        app.selectbox(key="demo_profile").select(next(iter(profiles))).run()
+        labeled(app.button, "Get recommendations").click().run()
+        self.assert_ready(app)
+        self.assertTrue(any("Strategy · Personalized" in item.value for item in app.markdown))
+        app.selectbox(key="demo_profile").select("").run()
+        self.assert_ready(app)
+        self.assertFalse(any("Strategy" in item.value for item in app.markdown))
+
+    def assert_ready(self, app):
+        self.assertFalse(app.exception, str(app.exception))
+        self.assertFalse(app.error, str(app.error))

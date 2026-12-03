@@ -63,6 +63,13 @@ CREATE TABLE favorites (
     PRIMARY KEY (user_id, poi_id)
 );
 
+CREATE TABLE destination_favorites (
+    user_id uuid REFERENCES users (id) ON DELETE CASCADE,
+    destination_id uuid REFERENCES destinations (id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, destination_id)
+);
+
 -- A logical target reference lets jobs survive physical account deletion.
 CREATE TABLE background_jobs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -92,6 +99,8 @@ CREATE INDEX points_of_interest_location_gist_idx
     ON points_of_interest USING gist (location);
 CREATE INDEX favorites_poi_idx
     ON favorites (poi_id);
+CREATE INDEX destination_favorites_destination_idx
+    ON destination_favorites (destination_id);
 CREATE INDEX background_jobs_poll_idx
     ON background_jobs (status, available_at, created_at);
 CREATE INDEX background_jobs_target_idx

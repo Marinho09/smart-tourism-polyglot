@@ -13,8 +13,8 @@ The Smart Tourism Platform enables users to discover tourist destinations and po
 | RF01 | Tourist Information | Browse destinations and view information about points of interest. |
 | RF02 | Geographic Search | Find points of interest using geographic criteria, including location and distance. |
 | RF03 | User Profiles | Create and manage user profiles. |
-| RF04 | Preferences and Favorites | Manage tourism preferences and save favorite places. |
-| RF05 | Reviews and Ratings | Create, view, update, and delete reviews associated with points of interest. |
+| RF04 | Preferences and Favorites | Manage tourism preferences and save favourite destinations. Existing POI favourites feed recommendations. |
+| RF05 | Reviews and Ratings | Create, view, update, and delete reviews for destinations and points of interest. |
 | RF06 | Activity History | Record and retrieve relevant user interactions. |
 | RF07 | Semantic Search | Search for points of interest using natural language and vector similarity. |
 | RF08 | Recommendations | Generate recommendations based on preferences, activity history, and content similarity. |

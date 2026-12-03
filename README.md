@@ -150,6 +150,7 @@ responsible for checking PostgreSQL references and review ownership.
 | `reviews_by_target_recent` | `target_type`, `target_id`, `created_at DESC`, `_id DESC` |
 | `reviews_by_author_active` | `user_id`, partial on string authors |
 | `events_by_user_type_recent` | `user_id`, `event_type`, `created_at DESC` |
+| `events_by_user_history` | `user_id`, `created_at DESC`, `_id DESC` |
 | `events_retention_12_months` | `created_at`, 365-day TTL |
 
 Qdrant creates `poi_embeddings_v1` with a single 384-dimensional cosine vector
@@ -383,3 +384,220 @@ tempos por fase e taxas de reviews, eventos e embeddings. O tempo dos vetores
 na primeira carga inclui a inicialização E5 e pode incluir o download se a cache
 estiver vazia. A repetição mede o carregamento idempotente. Os resultados podem
 ser redirecionados para um ficheiro JSON sem incluir as mensagens de progresso.
+
+## API FastAPI · W01–W05
+
+Usa Python 3.12 e a configuração `.env` do projeto. Numa instalação nova,
+preenche as três credenciais em `.env` antes de iniciar os serviços. Com os
+esquemas e um dataset já carregados, basta iniciar o Uvicorn.
+
+```powershell
+./.venv/Scripts/python -m pip install -r requirements.txt
+docker compose up -d --wait --wait-timeout 180
+./scripts/storage.ps1
+./.venv/Scripts/python -m scripts.ingest --profile small
+./.venv/Scripts/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+O Swagger UI fica em `http://127.0.0.1:8000/docs` e o contrato OpenAPI em
+`http://127.0.0.1:8000/openapi.json`. A API é uma prova de conceito local.
+Escolhe um UUID de utilizador do dataset para W05. Esta seleção de perfil
+de demonstração não oferece autenticação.
+
+| Workload | Endpoints | Comportamento |
+| --- | --- | --- |
+| W01 | `GET /destinations`, `GET /categories`, `GET /pois` | Catálogo ativo. Destinos e POIs aceitam `limit` e `offset` e devolvem `next_offset`. POIs aceitam `category_id` e `destination_id`. |
+| W02 | `GET /pois/{poi_id}`, `GET /destinations/{destination_id}` | Detalhes e ratings do PostgreSQL com até cinco reviews do MongoDB, ordenadas por data e ID descendentes. Alvos invisíveis devolvem 404. |
+| W03 | `GET /search/nearby` | Exige `lat`, `lon` e `radius_m`. Usa `ST_DWithin`, ordenação de proximidade com desempate por UUID, distância geográfica em metros e os filtros de W01. |
+| W04 | `GET /search/semantic` | Exige `q`. Aceita categoria, destino e o conjunto opcional `lat`, `lon`, `radius_m`. Usa E5 e Qdrant, preserva a ordem semântica e revê filtros e visibilidade numa consulta PostgreSQL em lote. |
+| W05 | `GET /users/{user_id}/recommendations` | Usa favoritos e preferências do PostgreSQL, visualizações de POIs do MongoDB e vetores do Qdrant. Exclui favoritos dos resultados e devolve a estratégia usada. |
+
+```powershell
+Invoke-RestMethod 'http://127.0.0.1:8000/pois?limit=3'
+Invoke-RestMethod 'http://127.0.0.1:8000/search/nearby?lat=41.15&lon=-8.61&radius_m=2000'
+Invoke-RestMethod 'http://127.0.0.1:8000/search/semantic?q=museus+tranquilos&lat=41.15&lon=-8.61&radius_m=15000'
+```
+
+Para experimentar W05 com os nomes predefinidos da base e do utilizador
+PostgreSQL:
+
+```powershell
+$demoUser = docker compose exec -T postgres psql -U tourism_admin -d smart_tourism -Atc "SELECT id FROM users WHERE status = 'active' ORDER BY id LIMIT 1;"
+Invoke-RestMethod "http://127.0.0.1:8000/users/$demoUser/recommendations?limit=5"
+```
+
+A primeira pesquisa W04 carrega o mesmo E5 de 384 dimensões usado na ingestão
+e pode descarregar os pesos. O texto recebe o prefixo `query: `. W04 e W05
+pedem até cinco vezes o limite ao Qdrant para absorver resultados obsoletos.
+Podem devolver menos itens se o PostgreSQL excluir candidatos. A pesquisa por
+raio usa a ordem KNN do PostGIS, que pode diferir ligeiramente da distância
+esferoidal apresentada.
+
+Para W05, o PostgreSQL e o MongoDB são consultados em paralelo. São
+consideradas até 30 visualizações de POIs dos últimos 60 dias, deduplicadas
+por POI. Cada favorito tem peso 3 e cada visualização tem peso 1. Um POI em
+ambos recebe peso 4. A média ponderada é normalizada antes da consulta ao
+Qdrant. Sem resultados personalizados utilizáveis, a API devolve
+`preferences` ou `popular`, prioriza ratings com pelo menos três reviews
+e diversifica por categoria. `degraded_sources` sinaliza falhas no MongoDB ou
+no Qdrant quando há uma alternativa disponível.
+
+Se o MongoDB estiver indisponível em W02, o detalhe continua disponível com
+`reviews_status: "unavailable"` e `recent_reviews: null`. Uma lista vazia
+significa que a consulta às reviews correu e o alvo ainda não tem reviews.
+O PostgreSQL é necessário para todos os endpoints de catálogo, e W04 devolve
+503 quando o Qdrant ou o codificador estiver indisponível.
+
+Para executar os testes, incluindo a integração W01–W05 num projeto Docker
+local inicializado com `small`:
+
+```powershell
+./.venv/Scripts/python -m unittest discover -s backend/tests -v
+$env:RUN_API_INTEGRATION = '1'
+./.venv/Scripts/python -m unittest discover -s backend/tests -p test_api_integration.py -v
+Remove-Item Env:RUN_API_INTEGRATION
+```
+
+Se o dataset de teste tiver sido carregado com outros parâmetros, define
+`API_TEST_SEED` e `API_TEST_AS_OF` com os valores usados na ingestão.
+
+## Streamlit frontend · Milestone 5
+
+Run the following commands from the repository root in PowerShell. On a
+fresh checkout, create the Python 3.12 virtual environment with
+`python -m venv .venv`, copy `.env.example` to `.env`, and set the three
+database credentials locally. The Streamlit process needs the FastAPI URL
+and optional demo profile IDs.
+
+**Terminal 1 · databases and API**
+
+```powershell
+if (-not (Test-Path .venv/Scripts/python.exe)) { python -m venv .venv }
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# Fill POSTGRES_PASSWORD, MONGO_INITDB_ROOT_PASSWORD, and QDRANT_API_KEY in .env.
+./.venv/Scripts/python -m pip install -r requirements.txt
+docker compose up -d --wait --wait-timeout 180
+./scripts/storage.ps1
+./.venv/Scripts/python -m scripts.ingest --profile small
+./.venv/Scripts/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+Skip the initializer and import commands if the schemas and desired dataset
+are already present. The default `small` seed is `2026` and its UTC reference
+date is `2026-12-03`.
+
+**Terminal 2 · dashboard**
+
+```powershell
+$env:TOURISM_API_URL = 'http://127.0.0.1:8000'
+$env:TOURISM_DEMO_USERS = '{"Visitor 00001":"e42dc968-22a8-5caa-81f3-aaab9fd3330a","Visitor 00002":"c7ae4c1c-5e7f-5081-acd2-560b88ee7d0f"}'
+./.venv/Scripts/python -m streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+Open [Smart Tourism](http://127.0.0.1:8501). The sidebar links to **Explore**,
+**POI Details**, **Nearby Places**, **Semantic Search**, and **For You**.
+Open details from any result card. Nearby radius inputs use kilometres,
+and semantic queries accept Portuguese or English. The first semantic
+request may take longer while FastAPI loads E5.
+
+The sample profile UUIDs are for the default `small` dataset. FastAPI has
+no user-list endpoint, so `TOURISM_DEMO_USERS` supplies the optional
+label-to-UUID mapping. If you change the seed, date or catalogue sizes,
+supply matching UUIDs or paste one directly under **For You**. The selector
+is for demonstration. Public destination and category options are cached
+for two minutes. Recommendation results belong to the current session and
+are cleared when the selected profile changes.
+
+**Frontend tests**
+
+Run the lightweight tests from the root. To exercise all five views against
+the running API, keep Terminal 1 open and use the same environment variables
+as Terminal 2 in a separate PowerShell session.
+
+```powershell
+./.venv/Scripts/python -m unittest discover -s frontend/tests -p test_frontend.py -v
+$env:RUN_FRONTEND_INTEGRATION = '1'
+./.venv/Scripts/python -m unittest discover -s frontend/tests -p test_frontend_live.py -v
+Remove-Item Env:RUN_FRONTEND_INTEGRATION
+```
+
+## Perfis, favoritos, atividade e reviews · W06–W10
+
+Em **My Account** no Streamlit, cria ou seleciona um perfil de demonstração.
+Podes atualizar o perfil, escolher categorias preferidas, guardar/remover
+destinos, consultar o histórico e gerir reviews de destinos e POIs. Em
+**POI Details**, usa **Record this POI view** para registar uma visualização.
+**Destination Details** mostra o catálogo e as reviews do destino e permite
+guardá-lo ou abrir o formulário de review.
+
+**Segurança do modo de demonstração:** escolher um UUID indica em nome de que
+perfil a interface vai atuar. Qualquer cliente com acesso à API pode escolher
+outro UUID. As regras de autoria das reviews comparam o autor guardado com
+esse perfil de demonstração. Usa o serviço em loopback e com perfis sintéticos.
+
+### Atualizar volumes existentes
+
+Executa a migração de PostgreSQL e o inicializador idempotente para acrescentar
+o índice de histórico MongoDB. O novo relacionamento de favoritos de destinos
+mantém os favoritos de POIs existentes, que continuam a alimentar W05.
+
+```powershell
+docker compose up -d --wait --wait-timeout 180
+$pgUser = docker compose exec -T postgres printenv POSTGRES_USER
+$pgDb = docker compose exec -T postgres printenv POSTGRES_DB
+# Aplica a migração 001 primeiro se o volume ainda não a tiver.
+docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U $pgUser -d $pgDb -f /opt/tourism/migrations/002_destination_favorites.sql
+./scripts/storage.ps1
+```
+
+Reinicia o Uvicorn e o Streamlit depois de atualizar o código. As instruções de
+arranque e a configuração `TOURISM_API_URL` estão nas secções acima.
+
+| Workload | Endpoints |
+| --- | --- |
+| W10 · Perfis | `GET/POST /users`, `GET/PUT /users/{user_id}` |
+| W07 · Preferências | `GET/PUT /users/{user_id}/preferences` |
+| W06 · Favoritos | `GET /users/{user_id}/favorites/destinations`, `PUT/DELETE /users/{user_id}/favorites/destinations/{destination_id}` |
+| W09 · Histórico e registo | `GET /users/{user_id}/activity`, `POST /users/{user_id}/activity/poi-views` |
+| W08 · Reviews | `GET/POST /users/{user_id}/reviews`, `PUT/DELETE /users/{user_id}/reviews/{review_id}`. W02 continua a apresentar as reviews recentes de ambos os tipos de alvo. |
+
+### Recuperar ratings depois de uma falha parcial
+
+Cada mutação de review grava primeiro no MongoDB. A API cria um job durável
+`REFRESH_RATING` no PostgreSQL e tenta processá-lo de imediato, sob o lock do
+alvo. O handler recalcula todos os ratings a partir do MongoDB e confirma só
+o job reclamado. A resposta distingue `updated`, `pending` e
+`reconciliation_required`. Nos dois últimos casos, a alteração da review já
+foi confirmada no MongoDB. A interface mostra esse estado para evitar repetir
+uma criação já confirmada.
+
+Se falhar o enfileiramento, B06 compara os ratings e cria o trabalho em falta.
+Se já houver um job pendente, a fila coalesce a reparação. Depois de as duas
+bases recuperarem, usa estes comandos, que também funcionam durante uma
+indisponibilidade de Qdrant:
+
+```powershell
+./.venv/Scripts/python -m scripts.reconcile --ratings-only --enqueue-repairs
+./.venv/Scripts/python -m scripts.refresh_ratings --limit 100
+./.venv/Scripts/python -m scripts.reconcile --ratings-only --fail-on-drift
+```
+
+Repete o processamento se houver mais de 100 jobs. A reconciliação e o
+processamento em lote são comandos operacionais manuais nesta entrega.
+O comando de reconciliação sem `--ratings-only` mantém a auditoria B06 das
+três bases.
+
+### Testes dos fluxos de escrita
+
+Usa um projeto Docker isolado com o perfil `small` carregado. Os testes
+criam perfis e interações sintéticas. Para o teste Streamlit, mantém a API
+isolada em execução e aponta `TOURISM_API_URL` para a porta correspondente.
+
+```powershell
+$env:RUN_USER_WORKFLOW_TESTS = '1'
+./.venv/Scripts/python -m unittest discover -s backend/tests -p test_user_workflows.py -v
+Remove-Item Env:RUN_USER_WORKFLOW_TESTS
+$env:RUN_ACCOUNT_INTEGRATION = '1'
+./.venv/Scripts/python -m unittest discover -s frontend/tests -p test_account_live.py -v
+Remove-Item Env:RUN_ACCOUNT_INTEGRATION
+```

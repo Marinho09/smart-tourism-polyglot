@@ -55,10 +55,10 @@ Discovery and review consultation are expected to be read-heavy; activity loggin
 | W03 | READ | Search POIs within a geographic radius | PostgreSQL / PostGIS | 20,000 | 300 ms |
 | W04 | READ | Hybrid semantic search with category and geographic filters | Qdrant + PostgreSQL | 10,000 | 500 ms |
 | W05 | READ | Generate personalized recommendations | PostgreSQL + MongoDB + Qdrant | 5,000 | 700 ms |
-| W06 | READ/WRITE | Retrieve and manage favorites | PostgreSQL | 8,000 | 200 ms |
+| W06 | READ/WRITE | List, save and remove favourite destinations | PostgreSQL | 8,000 | 200 ms |
 | W07 | READ/WRITE | Retrieve and update preferences | PostgreSQL | 2,000 | 200 ms |
 | W08 | READ/WRITE | Create, edit, or delete a review | MongoDB + PostgreSQL (derived statistics) | 2,000 | 400 ms |
-| W09 | WRITE | Record user activity | MongoDB | 100,000 | 150 ms |
+| W09 | READ/WRITE | Read the user's paginated activity history and record POI views | MongoDB + PostgreSQL user/POI validation | 100,000 writes | 150 ms write target |
 | W10 | READ/WRITE | Create, retrieve, or edit a user profile | PostgreSQL | 1,000 | 250 ms |
 
 The p95 targets refer to end-to-end application request latency under a defined local test configuration, not to single-query execution time and not to results already achieved. For provisional capacity planning, a 10:1 peak-to-average load ratio is assumed; benchmark traffic profiles must still be specified.
@@ -142,7 +142,7 @@ This is a project design policy; any real deployment would need a separate priva
 - Subset Pattern: deferred; the baseline is paginated recent-review queries with an index.
 - Bucket Pattern: a possible optimization for the 5-million-event workload, not a default. Start with individual event documents; test whether time-based bucketing helps targeted queries without making writes/deletions unnecessarily complex.
 - Extended Reference Pattern: not selected initially, to avoid duplicated author identifiers/display names and their update/anonymization costs.
-- Candidate indexes: reviews(target_type, target_id, created_at DESC, _id DESC), a partial review-author index, and activity_events(user_id, event_type, created_at DESC). A separate single-field TTL index applies the proposed 365-day activity retention; benchmark timestamps must respect that window.
+- Indexes: reviews(target_type, target_id, created_at DESC, _id DESC), a partial review-author index, and activity_events(user_id, event_type, created_at DESC) for W05. W09 history uses activity_events(user_id, created_at DESC, _id DESC). A separate single-field TTL index applies 365-day activity retention.
 
 ### 5.3 Qdrant
 

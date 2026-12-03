@@ -132,16 +132,17 @@ def audit_authors(pg, mongo, audit, args):
         audit.add("deletion_pending_without_active_job", identifier)
 
 
-def job_health(pg, stale_minutes):
+def job_health(pg, stale_minutes, ratings_only=False):
+    scope = " AND job_type = 'REFRESH_RATING'" if ratings_only else ""
     return {
-        "status_counts": dict(pg.execute("SELECT status, count(*) FROM background_jobs GROUP BY status")),
+        "status_counts": dict(pg.execute(f"SELECT status, count(*) FROM background_jobs WHERE TRUE {scope} GROUP BY status")),
         "oldest_unfinished_seconds": pg.execute(
-            """SELECT EXTRACT(epoch FROM now() - min(created_at))
-               FROM background_jobs WHERE status IN ('pending', 'processing', 'failed')"""
+            f"""SELECT EXTRACT(epoch FROM now() - min(created_at))
+                FROM background_jobs WHERE status IN ('pending', 'processing', 'failed') {scope}"""
         ).fetchone()[0],
         "stale_processing": pg.execute(
-            """SELECT count(*) FROM background_jobs
-               WHERE status = 'processing' AND (locked_at IS NULL OR locked_at < now() - %s)""",
+            f"""SELECT count(*) FROM background_jobs
+                WHERE status = 'processing' AND (locked_at IS NULL OR locked_at < now() - %s) {scope}""",
             (timedelta(minutes=stale_minutes),)
         ).fetchone()[0],
     }
@@ -153,6 +154,7 @@ if __name__ == "__main__":
     parser.add_argument("--examples", type=int, default=10)
     parser.add_argument("--stale-minutes", type=int, default=15)
     parser.add_argument("--enqueue-repairs", action="store_true", help="Enqueue rating refreshes and vector upserts")
+    parser.add_argument("--ratings-only", action="store_true", help="Audit PostgreSQL/MongoDB ratings without Qdrant")
     parser.add_argument("--fail-on-drift", action="store_true")
     args = parser.parse_args()
     if not 1 <= args.batch_size <= 1000 or args.examples < 0 or args.stale_minutes <= 0:
@@ -165,15 +167,19 @@ if __name__ == "__main__":
                 pg.execute("SET default_transaction_read_only = on")
             elif pg.execute("SELECT to_regclass('public.background_jobs_pending_uniq')").fetchone()[0] is None:
                 raise RuntimeError("Apply PostgreSQL migration 001_pending_jobs.sql before enqueueing repairs.")
-            qdrant.verify_schema()
             mongo = client[setting("MONGO_APP_DATABASE", "smart_tourism")]
-            if not {"reviews", "activity_events"}.issubset(mongo.list_collection_names()):
+            required = {"reviews"} if args.ratings_only else {"reviews", "activity_events"}
+            if not required.issubset(mongo.list_collection_names()):
                 raise RuntimeError("Initialize MongoDB first.")
-            audit_vectors(pg, audit, args)
+            if not args.ratings_only:
+                qdrant.verify_schema()
+                audit_vectors(pg, audit, args)
             audit_ratings(pg, mongo, audit, args)
-            audit_authors(pg, mongo, audit, args)
-            health = job_health(pg, args.stale_minutes)
+            if not args.ratings_only:
+                audit_authors(pg, mongo, audit, args)
+            health = job_health(pg, args.stale_minutes, args.ratings_only)
         report = {"mode": "enqueue_repairs" if args.enqueue_repairs else "read_only",
+                  "scope": "ratings" if args.ratings_only else "all",
                   "issues": dict(audit.counts), "examples": dict(audit.examples),
                   "jobs_enqueued": dict(audit.enqueued), "jobs": health}
         print(json.dumps(report, indent=2, default=float))

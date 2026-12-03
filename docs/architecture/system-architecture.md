@@ -63,7 +63,7 @@ The services above are **logical Python modules**, not separately deployed micro
 | Rating count and average | PostgreSQL (projection) | Computed from authoritative MongoDB reviews; *not* independent truth |
 | Background jobs (`background_jobs`) | PostgreSQL | Durable work queue for vector upsert/deletion, rating refresh, account deletion, and retries; not business data |
 
-**Core structural rules:** A destination has zero or more POIs; each POI has exactly **one** `destination_id` FK and one primary category (`category_id`). Destinations and POIs can both be reviewed in MongoDB. Favorites in the initial scope refer to POIs only. User preferences refer to category rows.
+**Core structural rules:** A destination has zero or more POIs; each POI has exactly **one** `destination_id` FK and one primary category (`category_id`). Destinations and POIs can both be reviewed in MongoDB. Users save destinations in `destination_favorites`. The existing POI favourites in `favorites` continue to feed W05. User preferences refer to category rows.
 
 **Scale assumptions, not measurements:** ~300 destinations; 20,000 POIs / embeddings; 50,000 users; 500,000 reviews; 5 million synthetic activity events. At 100,000 new events/day, 5 million events represent about **50 days** without expiry; actual activity retention is proposed as **12 months**. Do not present these assumptions as an already loaded dataset.
 
@@ -72,7 +72,7 @@ The services above are **logical Python modules**, not separately deployed micro
 | Module | Responsibilities | Main workloads |
 |---|---|---|
 | Catalog / Geo | List destinations and POIs, detail lookups, category/destination filtering, `ST_DWithin` and nearest-neighbor ordering | W01, W02, W03 |
-| Accounts / Favorites | Demo profiles, category preferences and POI favorites | W06, W07, W10 |
+| Accounts / Favorites | Demo profiles, category preferences and saved destinations | W06, W07, W10 |
 | Reviews / Activity | Validate target against relational catalog; store/retrieve reviews, store events, enforce per-review author check | W02, W08, W09 |
 | Semantic Search | Encode queries, Qdrant filtered similarity search, hydrate valid POI IDs from PostgreSQL | W04 |
 | Recommendations | Build preference vector from favorites and views; Qdrant search; PostgreSQL result filtering; cold-start fallback | W05 |
@@ -157,6 +157,7 @@ Polling uses `(status, available_at, created_at)`. A partial unique index coales
 - Write the authoritative review in **MongoDB first**; then insert a PostgreSQL `REFRESH_RATING` job for `(target_type, target_id)`. Workers recompute the **full count/mean from MongoDB** and update PostgreSQL `rating_count`, `rating_average NUMERIC(3,2)`, and `ratings_updated_at`.
 - If MongoDB write fails, do not report success and normally no job is produced. If MongoDB succeeds but PostgreSQL job insertion fails, the review remains valid while ratings are stale; **idempotency does not itself repair the missing job**. Periodic B06 reconciliation detects a discrepancy, enqueues refresh work, and fixes it. A spurious/duplicate job is harmless because recomputation is idempotent.
 - Serialize rating refresh **per target** to prevent out-of-order overwrites; `ratings_updated_at` is monitoring metadata, not a concurrency guard. Full recomputation costs O(reviews per target) and may be expensive for highly reviewed POIs; coalesce jobs and benchmark this choice against incremental counters without claiming the latter are inherently incorrect.
+- The API attempts rating refresh after the durable enqueue. A successful MongoDB write is reported even if enqueue or projection fails. The response exposes whether the summary is current, queued, or requires B06. An operator can run `scripts.reconcile --ratings-only --enqueue-repairs` followed by `scripts.refresh_ratings`. These commands use the same per-target claim and acknowledgment protocol.
 
 ### 6.4 B05 — deletion and anonymization policies
 

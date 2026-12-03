@@ -95,6 +95,10 @@ tourism.activity_events.createIndex(
   { name: "events_by_user_type_recent" },
 );
 tourism.activity_events.createIndex(
+  { user_id: 1, created_at: -1, _id: -1 },
+  { name: "events_by_user_history" },
+);
+tourism.activity_events.createIndex(
   { created_at: 1 },
   { name: "events_retention_12_months", expireAfterSeconds: 31536000 },
 );

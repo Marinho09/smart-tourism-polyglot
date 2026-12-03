@@ -158,7 +158,7 @@ db.activity_events.createIndex(
 )
 ```
 
-This is the **only compound user-activity index in the baseline**: it directly serves W05's filtered `poi_view` query and its `user_id` prefix supports B05 deletion by author. We do **not** add `{ user_id: 1, created_at: -1 }` without a demonstrated query, as every additional index increases W09 write cost. To enforce the 12-month retention policy, add a separate single-field TTL index on `created_at` (expiry is asynchronous, not guaranteed exactly at the deadline):
+This index serves W05's filtered `poi_view` query and its `user_id` prefix supports B05 deletion by author. The W09 activity history endpoint also reads all event types by user and sorts by `created_at DESC, _id DESC`. Its separate `events_by_user_history` index is `{ user_id: 1, created_at: -1, _id: -1 }`. Each index adds write cost. A separate single-field TTL index on `created_at` enforces retention asynchronously:
 
 ```javascript
 db.activity_events.createIndex(
