@@ -10,6 +10,7 @@ ENQUEUE = """INSERT INTO background_jobs(job_type, target_type, target_id, attem
 
 def enqueue(cursor, kind, target_type, ids):
     cursor.executemany(ENQUEUE, [(kind, target_type, target, 0, timedelta()) for target in ids])
+    return cursor.rowcount
 
 
 def lock_targets(cursor, target_type, ids):

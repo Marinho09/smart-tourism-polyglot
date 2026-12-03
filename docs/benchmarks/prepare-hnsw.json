@@ -1,0 +1,34 @@
+{
+  "command": "prepare-hnsw",
+  "host": "Windows-11-10.0.26200-SP0",
+  "python": "3.12.4",
+  "recorded_at_utc": "2026-12-03T02:44:06.300713+00:00",
+  "parameters": {
+    "command": "prepare-hnsw",
+    "output_dir": "docs\\benchmarks",
+    "wait": 240.0,
+    "m": 16,
+    "ef_construct": 100,
+    "indexing_threshold": 1
+  },
+  "points": 20000,
+  "indexed_vectors": 20000,
+  "hnsw_config": {
+    "m": 16,
+    "ef_construct": 100,
+    "full_scan_threshold": 10,
+    "max_indexing_threads": 0,
+    "on_disk": false
+  },
+  "optimizer_config": {
+    "deleted_threshold": 0.2,
+    "vacuum_min_vector_number": 1000,
+    "default_segment_number": 0,
+    "max_segment_size": null,
+    "memmap_threshold": null,
+    "indexing_threshold": 1,
+    "flush_interval_sec": 5,
+    "max_optimization_threads": null
+  },
+  "status": "green"
+}

@@ -1,0 +1,2318 @@
+{
+  "command": "mongodb",
+  "host": "Windows-11-10.0.26200-SP0",
+  "python": "3.12.4",
+  "recorded_at_utc": "2026-12-03T02:30:43.129262+00:00",
+  "parameters": {
+    "command": "mongodb",
+    "output_dir": "docs\\benchmarks",
+    "warmups": 5,
+    "runs": 40
+  },
+  "total_reviews": 500000,
+  "version": "8.0.34",
+  "review_indexes": {
+    "_id_": {
+      "v": 2,
+      "key": [
+        [
+          "_id",
+          1
+        ]
+      ]
+    },
+    "reviews_by_target_recent": {
+      "v": 2,
+      "key": [
+        [
+          "target_type",
+          1
+        ],
+        [
+          "target_id",
+          1
+        ],
+        [
+          "created_at",
+          -1
+        ],
+        [
+          "_id",
+          -1
+        ]
+      ]
+    },
+    "reviews_by_author_active": {
+      "v": 2,
+      "key": [
+        [
+          "user_id",
+          1
+        ]
+      ],
+      "partialFilterExpression": {
+        "user_id": {
+          "$type": "string"
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "case": "poi_popular",
+      "target": {
+        "target_type": "poi",
+        "target_id": "73a30580-c1e7-5eff-b6d0-8ac08c500968"
+      },
+      "target_reviews": 2845,
+      "natural_scan": {
+        "runs": 40,
+        "median_ms": 452.82064998173155,
+        "p95_ms": 483.22840000037104,
+        "samples_ms": [
+          447.5144000025466,
+          444.2455999960657,
+          466.38070000335574,
+          483.22840000037104,
+          451.3575999881141,
+          438.556899985997,
+          437.2051999962423,
+          454.0098000143189,
+          465.7424000033643,
+          463.2926000049338,
+          453.04559997748584,
+          460.3883000090718,
+          440.20549999549985,
+          456.28680000663735,
+          444.4843999808654,
+          443.2762000069488,
+          451.24990001204424,
+          452.59569998597726,
+          420.71609999402426,
+          448.5368000168819,
+          474.40259999712,
+          447.9632999864407,
+          440.82089999574237,
+          495.84459999459796,
+          451.41559999319725,
+          491.20980000589043,
+          456.1096999968868,
+          433.1487999879755,
+          464.15410001645796,
+          466.60010001505725,
+          462.6259000215214,
+          453.4150999970734,
+          456.7765999818221,
+          448.0082999798469,
+          453.8696999952663,
+          432.47910001082346,
+          434.2174000048544,
+          468.93719999934547,
+          453.1139000027906,
+          437.2262999822851
+        ],
+        "winning_plan": {
+          "isCached": false,
+          "stage": "PROJECTION_SIMPLE",
+          "transformBy": {
+            "rating": 1,
+            "comment": 1,
+            "created_at": 1,
+            "user_id": 1,
+            "language": 1
+          },
+          "inputStage": {
+            "stage": "SORT",
+            "sortPattern": {
+              "created_at": -1,
+              "_id": -1
+            },
+            "memLimit": 104857600,
+            "limitAmount": 5,
+            "type": "simple",
+            "inputStage": {
+              "stage": "COLLSCAN",
+              "filter": {
+                "$and": [
+                  {
+                    "target_id": {
+                      "$eq": "73a30580-c1e7-5eff-b6d0-8ac08c500968"
+                    }
+                  },
+                  {
+                    "target_type": {
+                      "$eq": "poi"
+                    }
+                  }
+                ]
+              },
+              "direction": "forward"
+            }
+          }
+        },
+        "execution_stats": {
+          "executionSuccess": true,
+          "nReturned": 5,
+          "executionTimeMillis": 507,
+          "totalKeysExamined": 0,
+          "totalDocsExamined": 500000,
+          "executionStages": {
+            "isCached": false,
+            "stage": "PROJECTION_SIMPLE",
+            "nReturned": 5,
+            "executionTimeMillisEstimate": 463,
+            "works": 500007,
+            "advanced": 5,
+            "needTime": 500001,
+            "needYield": 0,
+            "saveState": 26,
+            "restoreState": 26,
+            "isEOF": 1,
+            "transformBy": {
+              "rating": 1,
+              "comment": 1,
+              "created_at": 1,
+              "user_id": 1,
+              "language": 1
+            },
+            "inputStage": {
+              "stage": "SORT",
+              "nReturned": 5,
+              "executionTimeMillisEstimate": 447,
+              "works": 500007,
+              "advanced": 5,
+              "needTime": 500001,
+              "needYield": 0,
+              "saveState": 26,
+              "restoreState": 26,
+              "isEOF": 1,
+              "sortPattern": {
+                "created_at": -1,
+                "_id": -1
+              },
+              "memLimit": 104857600,
+              "limitAmount": 5,
+              "type": "simple",
+              "totalDataSizeSorted": 1798,
+              "usedDisk": false,
+              "spills": 0,
+              "spilledDataStorageSize": 0,
+              "inputStage": {
+                "stage": "COLLSCAN",
+                "filter": {
+                  "$and": [
+                    {
+                      "target_id": {
+                        "$eq": "73a30580-c1e7-5eff-b6d0-8ac08c500968"
+                      }
+                    },
+                    {
+                      "target_type": {
+                        "$eq": "poi"
+                      }
+                    }
+                  ]
+                },
+                "nReturned": 2845,
+                "executionTimeMillisEstimate": 444,
+                "works": 500001,
+                "advanced": 2845,
+                "needTime": 497155,
+                "needYield": 0,
+                "saveState": 26,
+                "restoreState": 26,
+                "isEOF": 1,
+                "direction": "forward",
+                "docsExamined": 500000
+              }
+            }
+          }
+        }
+      },
+      "compound_index": {
+        "runs": 40,
+        "median_ms": 2.190100000007078,
+        "p95_ms": 2.6926999853458256,
+        "samples_ms": [
+          2.164899982744828,
+          2.1687999833375216,
+          2.3760999902151525,
+          2.365399996051565,
+          2.439000003505498,
+          2.068699977826327,
+          2.088500012177974,
+          2.332800009753555,
+          2.525799995055422,
+          2.8331000066827983,
+          2.568500000052154,
+          2.260299981571734,
+          2.0915000059176236,
+          2.221100003225729,
+          2.2786999761592597,
+          2.062699990347028,
+          2.3151999921537936,
+          2.628499991260469,
+          2.0225000043865293,
+          2.0693999831564724,
+          2.209800004493445,
+          2.2976000036578625,
+          2.288799994857982,
+          2.147999999579042,
+          2.3703999759163707,
+          2.0760000043082982,
+          2.1029000054113567,
+          2.1708999993279576,
+          2.1736999915447086,
+          2.1081000159028918,
+          2.117800002451986,
+          2.7082999877166003,
+          2.6926999853458256,
+          2.0824999955948442,
+          2.250099991215393,
+          2.2065000084694475,
+          2.1234999876469374,
+          2.034499979345128,
+          2.0975999941583723,
+          1.9902999920304865
+        ],
+        "winning_plan": {
+          "isCached": false,
+          "stage": "LIMIT",
+          "limitAmount": 5,
+          "inputStage": {
+            "stage": "PROJECTION_SIMPLE",
+            "transformBy": {
+              "rating": 1,
+              "comment": 1,
+              "created_at": 1,
+              "user_id": 1,
+              "language": 1
+            },
+            "inputStage": {
+              "stage": "FETCH",
+              "inputStage": {
+                "stage": "IXSCAN",
+                "keyPattern": {
+                  "target_type": 1,
+                  "target_id": 1,
+                  "created_at": -1,
+                  "_id": -1
+                },
+                "indexName": "reviews_by_target_recent",
+                "isMultiKey": false,
+                "multiKeyPaths": {
+                  "target_type": [],
+                  "target_id": [],
+                  "created_at": [],
+                  "_id": []
+                },
+                "isUnique": false,
+                "isSparse": false,
+                "isPartial": false,
+                "indexVersion": 2,
+                "direction": "forward",
+                "indexBounds": {
+                  "target_type": [
+                    "[\"poi\", \"poi\"]"
+                  ],
+                  "target_id": [
+                    "[\"73a30580-c1e7-5eff-b6d0-8ac08c500968\", \"73a30580-c1e7-5eff-b6d0-8ac08c500968\"]"
+                  ],
+                  "created_at": [
+                    "[MaxKey, MinKey]"
+                  ],
+                  "_id": [
+                    "[MaxKey, MinKey]"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "execution_stats": {
+          "executionSuccess": true,
+          "nReturned": 5,
+          "executionTimeMillis": 0,
+          "totalKeysExamined": 5,
+          "totalDocsExamined": 5,
+          "executionStages": {
+            "isCached": false,
+            "stage": "LIMIT",
+            "nReturned": 5,
+            "executionTimeMillisEstimate": 0,
+            "works": 6,
+            "advanced": 5,
+            "needTime": 0,
+            "needYield": 0,
+            "saveState": 0,
+            "restoreState": 0,
+            "isEOF": 1,
+            "limitAmount": 5,
+            "inputStage": {
+              "stage": "PROJECTION_SIMPLE",
+              "nReturned": 5,
+              "executionTimeMillisEstimate": 0,
+              "works": 5,
+              "advanced": 5,
+              "needTime": 0,
+              "needYield": 0,
+              "saveState": 0,
+              "restoreState": 0,
+              "isEOF": 0,
+              "transformBy": {
+                "rating": 1,
+                "comment": 1,
+                "created_at": 1,
+                "user_id": 1,
+                "language": 1
+              },
+              "inputStage": {
+                "stage": "FETCH",
+                "nReturned": 5,
+                "executionTimeMillisEstimate": 0,
+                "works": 5,
+                "advanced": 5,
+                "needTime": 0,
+                "needYield": 0,
+                "saveState": 0,
+                "restoreState": 0,
+                "isEOF": 0,
+                "docsExamined": 5,
+                "alreadyHasObj": 0,
+                "inputStage": {
+                  "stage": "IXSCAN",
+                  "nReturned": 5,
+                  "executionTimeMillisEstimate": 0,
+                  "works": 5,
+                  "advanced": 5,
+                  "needTime": 0,
+                  "needYield": 0,
+                  "saveState": 0,
+                  "restoreState": 0,
+                  "isEOF": 0,
+                  "keyPattern": {
+                    "target_type": 1,
+                    "target_id": 1,
+                    "created_at": -1,
+                    "_id": -1
+                  },
+                  "indexName": "reviews_by_target_recent",
+                  "isMultiKey": false,
+                  "multiKeyPaths": {
+                    "target_type": [],
+                    "target_id": [],
+                    "created_at": [],
+                    "_id": []
+                  },
+                  "isUnique": false,
+                  "isSparse": false,
+                  "isPartial": false,
+                  "indexVersion": 2,
+                  "direction": "forward",
+                  "indexBounds": {
+                    "target_type": [
+                      "[\"poi\", \"poi\"]"
+                    ],
+                    "target_id": [
+                      "[\"73a30580-c1e7-5eff-b6d0-8ac08c500968\", \"73a30580-c1e7-5eff-b6d0-8ac08c500968\"]"
+                    ],
+                    "created_at": [
+                      "[MaxKey, MinKey]"
+                    ],
+                    "_id": [
+                      "[MaxKey, MinKey]"
+                    ]
+                  },
+                  "keysExamined": 5,
+                  "seeks": 1,
+                  "dupsTested": 0,
+                  "dupsDropped": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "case": "poi_median",
+      "target": {
+        "target_type": "poi",
+        "target_id": "ae7afac1-11b7-5d8b-9a1d-1eb40c571763"
+      },
+      "target_reviews": 15,
+      "natural_scan": {
+        "runs": 40,
+        "median_ms": 443.65085000754334,
+        "p95_ms": 494.69660001341254,
+        "samples_ms": [
+          428.1448000110686,
+          447.4340000015218,
+          476.86150000663474,
+          476.1092999833636,
+          450.6986000051256,
+          511.77240000106394,
+          421.3774999952875,
+          451.69349998468533,
+          464.57599999848753,
+          415.64299998572096,
+          428.89059998560697,
+          449.52150000608526,
+          424.98860001796857,
+          445.4279000055976,
+          459.93680000538006,
+          411.39980001025833,
+          429.4205000041984,
+          451.9062000035774,
+          431.53610001900233,
+          430.4935999971349,
+          465.53029998904094,
+          426.1404999997467,
+          454.9342999816872,
+          435.0413999927696,
+          437.9015000013169,
+          419.6141999855172,
+          512.3448000231292,
+          477.043799997773,
+          494.69660001341254,
+          488.3470000058878,
+          480.76589999254793,
+          422.8761999984272,
+          413.5762999940198,
+          418.8391999923624,
+          413.80779998144135,
+          446.1188999994192,
+          431.03410000912845,
+          441.87380000948906,
+          475.6305000046268,
+          407.41349998279475
+        ],
+        "winning_plan": {
+          "isCached": false,
+          "stage": "PROJECTION_SIMPLE",
+          "transformBy": {
+            "rating": 1,
+            "comment": 1,
+            "created_at": 1,
+            "user_id": 1,
+            "language": 1
+          },
+          "inputStage": {
+            "stage": "SORT",
+            "sortPattern": {
+              "created_at": -1,
+              "_id": -1
+            },
+            "memLimit": 104857600,
+            "limitAmount": 5,
+            "type": "simple",
+            "inputStage": {
+              "stage": "COLLSCAN",
+              "filter": {
+                "$and": [
+                  {
+                    "target_id": {
+                      "$eq": "ae7afac1-11b7-5d8b-9a1d-1eb40c571763"
+                    }
+                  },
+                  {
+                    "target_type": {
+                      "$eq": "poi"
+                    }
+                  }
+                ]
+              },
+              "direction": "forward"
+            }
+          }
+        },
+        "execution_stats": {
+          "executionSuccess": true,
+          "nReturned": 5,
+          "executionTimeMillis": 441,
+          "totalKeysExamined": 0,
+          "totalDocsExamined": 500000,
+          "executionStages": {
+            "isCached": false,
+            "stage": "PROJECTION_SIMPLE",
+            "nReturned": 5,
+            "executionTimeMillisEstimate": 417,
+            "works": 500007,
+            "advanced": 5,
+            "needTime": 500001,
+            "needYield": 0,
+            "saveState": 22,
+            "restoreState": 22,
+            "isEOF": 1,
+            "transformBy": {
+              "rating": 1,
+              "comment": 1,
+              "created_at": 1,
+              "user_id": 1,
+              "language": 1
+            },
+            "inputStage": {
+              "stage": "SORT",
+              "nReturned": 5,
+              "executionTimeMillisEstimate": 400,
+              "works": 500007,
+              "advanced": 5,
+              "needTime": 500001,
+              "needYield": 0,
+              "saveState": 22,
+              "restoreState": 22,
+              "isEOF": 1,
+              "sortPattern": {
+                "created_at": -1,
+                "_id": -1
+              },
+              "memLimit": 104857600,
+              "limitAmount": 5,
+              "type": "simple",
+              "totalDataSizeSorted": 1777,
+              "usedDisk": false,
+              "spills": 0,
+              "spilledDataStorageSize": 0,
+              "inputStage": {
+                "stage": "COLLSCAN",
+                "filter": {
+                  "$and": [
+                    {
+                      "target_id": {
+                        "$eq": "ae7afac1-11b7-5d8b-9a1d-1eb40c571763"
+                      }
+                    },
+                    {
+                      "target_type": {
+                        "$eq": "poi"
+                      }
+                    }
+                  ]
+                },
+                "nReturned": 15,
+                "executionTimeMillisEstimate": 357,
+                "works": 500001,
+                "advanced": 15,
+                "needTime": 499985,
+                "needYield": 0,
+                "saveState": 22,
+                "restoreState": 22,
+                "isEOF": 1,
+                "direction": "forward",
+                "docsExamined": 500000
+              }
+            }
+          }
+        }
+      },
+      "compound_index": {
+        "runs": 40,
+        "median_ms": 2.4585999926785007,
+        "p95_ms": 2.798000001348555,
+        "samples_ms": [
+          2.4699999776203185,
+          2.2981000074651092,
+          2.3692999966442585,
+          2.8091000276617706,
+          2.429400017717853,
+          2.134900016244501,
+          2.53800000064075,
+          2.40759999724105,
+          2.4360000097658485,
+          2.134100010152906,
+          2.297099999850616,
+          2.0875000045634806,
+          2.3982999846339226,
+          2.4799999955575913,
+          2.4868999898899347,
+          2.2896000009495765,
+          2.798000001348555,
+          2.5283999857492745,
+          2.411900000879541,
+          2.564100024756044,
+          2.666800020961091,
+          2.514399995561689,
+          2.8600999794434756,
+          2.4956999986898154,
+          2.499900001566857,
+          2.3313999990932643,
+          2.3557000095024705,
+          2.5172000168822706,
+          2.5345000030938536,
+          2.3323000059463084,
+          2.373700001044199,
+          2.4634999863337725,
+          2.5301999994553626,
+          2.59569997433573,
+          2.56759999319911,
+          2.453699999023229,
+          2.7057999977841973,
+          2.308199997060001,
+          2.273499994771555,
+          2.186099998652935
+        ],
+        "winning_plan": {
+          "isCached": false,
+          "stage": "LIMIT",
+          "limitAmount": 5,
+          "inputStage": {
+            "stage": "PROJECTION_SIMPLE",
+            "transformBy": {
+              "rating": 1,
+              "comment": 1,
+              "created_at": 1,
+              "user_id": 1,
+              "language": 1
+            },
+            "inputStage": {
+              "stage": "FETCH",
+              "inputStage": {
+                "stage": "IXSCAN",
+                "keyPattern": {
+                  "target_type": 1,
+                  "target_id": 1,
+                  "created_at": -1,
+                  "_id": -1
+                },
+                "indexName": "reviews_by_target_recent",
+                "isMultiKey": false,
+                "multiKeyPaths": {
+                  "target_type": [],
+                  "target_id": [],
+                  "created_at": [],
+                  "_id": []
+                },
+                "isUnique": false,
+                "isSparse": false,
+                "isPartial": false,
+                "indexVersion": 2,
+                "direction": "forward",
+                "indexBounds": {
+                  "target_type": [
+                    "[\"poi\", \"poi\"]"
+                  ],
+                  "target_id": [
+                    "[\"ae7afac1-11b7-5d8b-9a1d-1eb40c571763\", \"ae7afac1-11b7-5d8b-9a1d-1eb40c571763\"]"
+                  ],
+                  "created_at": [
+                    "[MaxKey, MinKey]"
+                  ],
+                  "_id": [
+                    "[MaxKey, MinKey]"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "execution_stats": {
+          "executionSuccess": true,
+          "nReturned": 5,
+          "executionTimeMillis": 0,
+          "totalKeysExamined": 5,
+          "totalDocsExamined": 5,
+          "executionStages": {
+            "isCached": false,
+            "stage": "LIMIT",
+            "nReturned": 5,
+            "executionTimeMillisEstimate": 0,
+            "works": 6,
+            "advanced": 5,
+            "needTime": 0,
+            "needYield": 0,
+            "saveState": 0,
+            "restoreState": 0,
+            "isEOF": 1,
+            "limitAmount": 5,
+            "inputStage": {
+              "stage": "PROJECTION_SIMPLE",
+              "nReturned": 5,
+              "executionTimeMillisEstimate": 0,
+              "works": 5,
+              "advanced": 5,
+              "needTime": 0,
+              "needYield": 0,
+              "saveState": 0,
+              "restoreState": 0,
+              "isEOF": 0,
+              "transformBy": {
+                "rating": 1,
+                "comment": 1,
+                "created_at": 1,
+                "user_id": 1,
+                "language": 1
+              },
+              "inputStage": {
+                "stage": "FETCH",
+                "nReturned": 5,
+                "executionTimeMillisEstimate": 0,
+                "works": 5,
+                "advanced": 5,
+                "needTime": 0,
+                "needYield": 0,
+                "saveState": 0,
+                "restoreState": 0,
+                "isEOF": 0,
+                "docsExamined": 5,
+                "alreadyHasObj": 0,
+                "inputStage": {
+                  "stage": "IXSCAN",
+                  "nReturned": 5,
+                  "executionTimeMillisEstimate": 0,
+                  "works": 5,
+                  "advanced": 5,
+                  "needTime": 0,
+                  "needYield": 0,
+                  "saveState": 0,
+                  "restoreState": 0,
+                  "isEOF": 0,
+                  "keyPattern": {
+                    "target_type": 1,
+                    "target_id": 1,
+                    "created_at": -1,
+                    "_id": -1
+                  },
+                  "indexName": "reviews_by_target_recent",
+                  "isMultiKey": false,
+                  "multiKeyPaths": {
+                    "target_type": [],
+                    "target_id": [],
+                    "created_at": [],
+                    "_id": []
+                  },
+                  "isUnique": false,
+                  "isSparse": false,
+                  "isPartial": false,
+                  "indexVersion": 2,
+                  "direction": "forward",
+                  "indexBounds": {
+                    "target_type": [
+                      "[\"poi\", \"poi\"]"
+                    ],
+                    "target_id": [
+                      "[\"ae7afac1-11b7-5d8b-9a1d-1eb40c571763\", \"ae7afac1-11b7-5d8b-9a1d-1eb40c571763\"]"
+                    ],
+                    "created_at": [
+                      "[MaxKey, MinKey]"
+                    ],
+                    "_id": [
+                      "[MaxKey, MinKey]"
+                    ]
+                  },
+                  "keysExamined": 5,
+                  "seeks": 1,
+                  "dupsTested": 0,
+                  "dupsDropped": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "case": "poi_rare",
+      "target": {
+        "target_type": "poi",
+        "target_id": "acf0e859-c0f2-53f3-9906-ddb8680a3635"
+      },
+      "target_reviews": 1,
+      "natural_scan": {
+        "runs": 40,
+        "median_ms": 443.11814999673516,
+        "p95_ms": 485.76799998409115,
+        "samples_ms": [
+          451.3060999743175,
+          422.0991999900434,
+          467.27959997951984,
+          436.8079999985639,
+          426.68490001233295,
+          460.13020002283156,
+          494.07139999675564,
+          439.5244999905117,
+          434.43540000589564,
+          503.36249999236315,
+          485.76799998409115,
+          480.94740000669844,
+          433.1258999882266,
+          431.2301999889314,
+          437.56990000838414,
+          438.9746999950148,
+          412.5280999869574,
+          451.6398999840021,
+          443.6915999976918,
+          408.3941999997478,
+          428.6827000032645,
+          462.6357000088319,
+          440.5152999970596,
+          422.9244999878574,
+          443.46529999165796,
+          446.53469999320805,
+          422.73170000407845,
+          463.76909999526106,
+          410.6403000187129,
+          442.77100000181235,
+          471.56920001725666,
+          474.05230000731535,
+          440.89359999634326,
+          451.7212000209838,
+          415.8867000078317,
+          441.95659999968484,
+          467.5977999868337,
+          464.15580000029877,
+          458.30309999291785,
+          449.3125000153668
+        ],
+        "winning_plan": {
+          "isCached": false,
+          "stage": "PROJECTION_SIMPLE",
+          "transformBy": {
+            "rating": 1,
+            "comment": 1,
+            "created_at": 1,
+            "user_id": 1,
+            "language": 1
+          },
+          "inputStage": {
+            "stage": "SORT",
+            "sortPattern": {
+              "created_at": -1,
+              "_id": -1
+            },
+            "memLimit": 104857600,
+            "limitAmount": 5,
+            "type": "simple",
+            "inputStage": {
+              "stage": "COLLSCAN",
+              "filter": {
+                "$and": [
+                  {
+                    "target_id": {
+                      "$eq": "acf0e859-c0f2-53f3-9906-ddb8680a3635"
+                    }
+                  },
+                  {
+                    "target_type": {
+                      "$eq": "poi"
+                    }
+                  }
+                ]
+              },
+              "direction": "forward"
+            }
+          }
+        },
+        "execution_stats": {
+          "executionSuccess": true,
+          "nReturned": 1,
+          "executionTimeMillis": 474,
+          "totalKeysExamined": 0,
+          "totalDocsExamined": 500000,
+          "executionStages": {
+            "isCached": false,
+            "stage": "PROJECTION_SIMPLE",
+            "nReturned": 1,
+            "executionTimeMillisEstimate": 462,
+            "works": 500003,
+            "advanced": 1,
+            "needTime": 500001,
+            "needYield": 0,
+            "saveState": 24,
+            "restoreState": 24,
+            "isEOF": 1,
+            "transformBy": {
+              "rating": 1,
+              "comment": 1,
+              "created_at": 1,
+              "user_id": 1,
+              "language": 1
+            },
+            "inputStage": {
+              "stage": "SORT",
+              "nReturned": 1,
+              "executionTimeMillisEstimate": 442,
+              "works": 500003,
+              "advanced": 1,
+              "needTime": 500001,
+              "needYield": 0,
+              "saveState": 24,
+              "restoreState": 24,
+              "isEOF": 1,
+              "sortPattern": {
+                "created_at": -1,
+                "_id": -1
+              },
+              "memLimit": 104857600,
+              "limitAmount": 5,
+              "type": "simple",
+              "totalDataSizeSorted": 349,
+              "usedDisk": false,
+              "spills": 0,
+              "spilledDataStorageSize": 0,
+              "inputStage": {
+                "stage": "COLLSCAN",
+                "filter": {
+                  "$and": [
+                    {
+                      "target_id": {
+                        "$eq": "acf0e859-c0f2-53f3-9906-ddb8680a3635"
+                      }
+                    },
+                    {
+                      "target_type": {
+                        "$eq": "poi"
+                      }
+                    }
+                  ]
+                },
+                "nReturned": 1,
+                "executionTimeMillisEstimate": 404,
+                "works": 500001,
+                "advanced": 1,
+                "needTime": 499999,
+                "needYield": 0,
+                "saveState": 24,
+                "restoreState": 24,
+                "isEOF": 1,
+                "direction": "forward",
+                "docsExamined": 500000
+              }
+            }
+          }
+        }
+      },
+      "compound_index": {
+        "runs": 40,
+        "median_ms": 2.5373999815201387,
+        "p95_ms": 2.796300017507747,
+        "samples_ms": [
+          2.5464000063948333,
+          2.6936000213027,
+          2.702300000237301,
+          2.452899992931634,
+          2.4871999921742827,
+          2.845199982402846,
+          2.230499987490475,
+          2.396800002316013,
+          2.3978000099305063,
+          2.5522999931126833,
+          2.5525999953970313,
+          2.6842000079341233,
+          2.475500019500032,
+          2.5981000217143446,
+          2.796300017507747,
+          2.4622000055387616,
+          2.230699989013374,
+          2.4027000181376934,
+          2.6206999900750816,
+          2.5456999719608575,
+          2.6584999868646264,
+          2.803100011078641,
+          2.7008999895770103,
+          2.602599997771904,
+          2.52909999107942,
+          2.271699981065467,
+          2.55430000834167,
+          2.4476000107824802,
+          2.370400005020201,
+          2.3760999902151525,
+          2.6627999905031174,
+          2.371699985815212,
+          2.040299994405359,
+          2.4597999872639775,
+          2.756799978669733,
+          2.5849000085145235,
+          2.2539000201504678,
+          2.2828000073786825,
+          2.7793000044766814,
+          2.4730000004637986
+        ],
+        "winning_plan": {
+          "isCached": false,
+          "stage": "LIMIT",
+          "limitAmount": 5,
+          "inputStage": {
+            "stage": "PROJECTION_SIMPLE",
+            "transformBy": {
+              "rating": 1,
+              "comment": 1,
+              "created_at": 1,
+              "user_id": 1,
+              "language": 1
+            },
+            "inputStage": {
+              "stage": "FETCH",
+              "inputStage": {
+                "stage": "IXSCAN",
+                "keyPattern": {
+                  "target_type": 1,
+                  "target_id": 1,
+                  "created_at": -1,
+                  "_id": -1
+                },
+                "indexName": "reviews_by_target_recent",
+                "isMultiKey": false,
+                "multiKeyPaths": {
+                  "target_type": [],
+                  "target_id": [],
+                  "created_at": [],
+                  "_id": []
+                },
+                "isUnique": false,
+                "isSparse": false,
+                "isPartial": false,
+                "indexVersion": 2,
+                "direction": "forward",
+                "indexBounds": {
+                  "target_type": [
+                    "[\"poi\", \"poi\"]"
+                  ],
+                  "target_id": [
+                    "[\"acf0e859-c0f2-53f3-9906-ddb8680a3635\", \"acf0e859-c0f2-53f3-9906-ddb8680a3635\"]"
+                  ],
+                  "created_at": [
+                    "[MaxKey, MinKey]"
+                  ],
+                  "_id": [
+                    "[MaxKey, MinKey]"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "execution_stats": {
+          "executionSuccess": true,
+          "nReturned": 1,
+          "executionTimeMillis": 0,
+          "totalKeysExamined": 1,
+          "totalDocsExamined": 1,
+          "executionStages": {
+            "isCached": false,
+            "stage": "LIMIT",
+            "nReturned": 1,
+            "executionTimeMillisEstimate": 0,
+            "works": 2,
+            "advanced": 1,
+            "needTime": 0,
+            "needYield": 0,
+            "saveState": 0,
+            "restoreState": 0,
+            "isEOF": 1,
+            "limitAmount": 5,
+            "inputStage": {
+              "stage": "PROJECTION_SIMPLE",
+              "nReturned": 1,
+              "executionTimeMillisEstimate": 0,
+              "works": 2,
+              "advanced": 1,
+              "needTime": 0,
+              "needYield": 0,
+              "saveState": 0,
+              "restoreState": 0,
+              "isEOF": 1,
+              "transformBy": {
+                "rating": 1,
+                "comment": 1,
+                "created_at": 1,
+                "user_id": 1,
+                "language": 1
+              },
+              "inputStage": {
+                "stage": "FETCH",
+                "nReturned": 1,
+                "executionTimeMillisEstimate": 0,
+                "works": 2,
+                "advanced": 1,
+                "needTime": 0,
+                "needYield": 0,
+                "saveState": 0,
+                "restoreState": 0,
+                "isEOF": 1,
+                "docsExamined": 1,
+                "alreadyHasObj": 0,
+                "inputStage": {
+                  "stage": "IXSCAN",
+                  "nReturned": 1,
+                  "executionTimeMillisEstimate": 0,
+                  "works": 2,
+                  "advanced": 1,
+                  "needTime": 0,
+                  "needYield": 0,
+                  "saveState": 0,
+                  "restoreState": 0,
+                  "isEOF": 1,
+                  "keyPattern": {
+                    "target_type": 1,
+                    "target_id": 1,
+                    "created_at": -1,
+                    "_id": -1
+                  },
+                  "indexName": "reviews_by_target_recent",
+                  "isMultiKey": false,
+                  "multiKeyPaths": {
+                    "target_type": [],
+                    "target_id": [],
+                    "created_at": [],
+                    "_id": []
+                  },
+                  "isUnique": false,
+                  "isSparse": false,
+                  "isPartial": false,
+                  "indexVersion": 2,
+                  "direction": "forward",
+                  "indexBounds": {
+                    "target_type": [
+                      "[\"poi\", \"poi\"]"
+                    ],
+                    "target_id": [
+                      "[\"acf0e859-c0f2-53f3-9906-ddb8680a3635\", \"acf0e859-c0f2-53f3-9906-ddb8680a3635\"]"
+                    ],
+                    "created_at": [
+                      "[MaxKey, MinKey]"
+                    ],
+                    "_id": [
+                      "[MaxKey, MinKey]"
+                    ]
+                  },
+                  "keysExamined": 1,
+                  "seeks": 1,
+                  "dupsTested": 0,
+                  "dupsDropped": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "case": "destination_popular",
+      "target": {
+        "target_type": "destination",
+        "target_id": "e0d53cda-5d24-545a-acbb-2391dfa30028"
+      },
+      "target_reviews": 5768,
+      "natural_scan": {
+        "runs": 40,
+        "median_ms": 443.2711499975994,
+        "p95_ms": 488.5698000143748,
+        "samples_ms": [
+          449.67289999476634,
+          435.93420000979677,
+          415.40399999939837,
+          455.14440000988543,
+          437.2921999893151,
+          419.43770000943914,
+          449.287399998866,
+          491.32580001605675,
+          457.81520000309683,
+          551.3852000003681,
+          442.92920001316816,
+          488.5698000143748,
+          476.94250001222827,
+          442.9066999873612,
+          427.0985000184737,
+          469.36360001564026,
+          439.058300020406,
+          431.1378999846056,
+          456.7073999787681,
+          438.73269998584874,
+          412.19489998184144,
+          452.2790999908466,
+          414.36480000265874,
+          456.5684999979567,
+          437.6875000016298,
+          425.17629999201745,
+          441.5144000086002,
+          461.3046000013128,
+          426.1308999848552,
+          416.0017999820411,
+          443.6130999820307,
+          421.36169999139383,
+          470.23170001921244,
+          469.2139000108,
+          461.6061999986414,
+          418.52469998411834,
+          467.6577000063844,
+          416.53970000334084,
+          455.13869999558665,
+          456.70750000863336
+        ],
+        "winning_plan": {
+          "isCached": false,
+          "stage": "PROJECTION_SIMPLE",
+          "transformBy": {
+            "rating": 1,
+            "comment": 1,
+            "created_at": 1,
+            "user_id": 1,
+            "language": 1
+          },
+          "inputStage": {
+            "stage": "SORT",
+            "sortPattern": {
+              "created_at": -1,
+              "_id": -1
+            },
+            "memLimit": 104857600,
+            "limitAmount": 5,
+            "type": "simple",
+            "inputStage": {
+              "stage": "COLLSCAN",
+              "filter": {
+                "$and": [
+                  {
+                    "target_id": {
+                      "$eq": "e0d53cda-5d24-545a-acbb-2391dfa30028"
+                    }
+                  },
+                  {
+                    "target_type": {
+                      "$eq": "destination"
+                    }
+                  }
+                ]
+              },
+              "direction": "forward"
+            }
+          }
+        },
+        "execution_stats": {
+          "executionSuccess": true,
+          "nReturned": 5,
+          "executionTimeMillis": 525,
+          "totalKeysExamined": 0,
+          "totalDocsExamined": 500000,
+          "executionStages": {
+            "isCached": false,
+            "stage": "PROJECTION_SIMPLE",
+            "nReturned": 5,
+            "executionTimeMillisEstimate": 488,
+            "works": 500007,
+            "advanced": 5,
+            "needTime": 500001,
+            "needYield": 0,
+            "saveState": 26,
+            "restoreState": 26,
+            "isEOF": 1,
+            "transformBy": {
+              "rating": 1,
+              "comment": 1,
+              "created_at": 1,
+              "user_id": 1,
+              "language": 1
+            },
+            "inputStage": {
+              "stage": "SORT",
+              "nReturned": 5,
+              "executionTimeMillisEstimate": 485,
+              "works": 500007,
+              "advanced": 5,
+              "needTime": 500001,
+              "needYield": 0,
+              "saveState": 26,
+              "restoreState": 26,
+              "isEOF": 1,
+              "sortPattern": {
+                "created_at": -1,
+                "_id": -1
+              },
+              "memLimit": 104857600,
+              "limitAmount": 5,
+              "type": "simple",
+              "totalDataSizeSorted": 1796,
+              "usedDisk": false,
+              "spills": 0,
+              "spilledDataStorageSize": 0,
+              "inputStage": {
+                "stage": "COLLSCAN",
+                "filter": {
+                  "$and": [
+                    {
+                      "target_id": {
+                        "$eq": "e0d53cda-5d24-545a-acbb-2391dfa30028"
+                      }
+                    },
+                    {
+                      "target_type": {
+                        "$eq": "destination"
+                      }
+                    }
+                  ]
+                },
+                "nReturned": 5768,
+                "executionTimeMillisEstimate": 480,
+                "works": 500001,
+                "advanced": 5768,
+                "needTime": 494232,
+                "needYield": 0,
+                "saveState": 26,
+                "restoreState": 26,
+                "isEOF": 1,
+                "direction": "forward",
+                "docsExamined": 500000
+              }
+            }
+          }
+        }
+      },
+      "compound_index": {
+        "runs": 40,
+        "median_ms": 2.639950005686842,
+        "p95_ms": 3.029600018635392,
+        "samples_ms": [
+          2.966500003822148,
+          2.667299995664507,
+          2.432500012218952,
+          2.4418999964836985,
+          2.4575999996159226,
+          2.64620000962168,
+          2.487100020516664,
+          2.5168000138364732,
+          2.643500018166378,
+          2.4457000254187733,
+          2.703200007090345,
+          2.31430001440458,
+          2.6092999905813485,
+          2.1992999827489257,
+          2.724199992371723,
+          2.5062999920919538,
+          2.694900002097711,
+          2.490399987436831,
+          2.8437000000849366,
+          3.029600018635392,
+          2.72620000760071,
+          2.372199989622459,
+          2.3308000236283988,
+          2.570200012996793,
+          3.01210000179708,
+          2.9630000062752515,
+          2.877999999327585,
+          2.718600007938221,
+          2.5202000106219202,
+          2.599800005555153,
+          2.515600004699081,
+          3.110299992840737,
+          2.7621999906841666,
+          2.6363999932073057,
+          2.5529999984428287,
+          2.7984000043943524,
+          2.724199992371723,
+          2.5334000238217413,
+          3.0664000078104436,
+          2.7048000192735344
+        ],
+        "winning_plan": {
+          "isCached": false,
+          "stage": "LIMIT",
+          "limitAmount": 5,
+          "inputStage": {
+            "stage": "PROJECTION_SIMPLE",
+            "transformBy": {
+              "rating": 1,
+              "comment": 1,
+              "created_at": 1,
+              "user_id": 1,
+              "language": 1
+            },
+            "inputStage": {
+              "stage": "FETCH",
+              "inputStage": {
+                "stage": "IXSCAN",
+                "keyPattern": {
+                  "target_type": 1,
+                  "target_id": 1,
+                  "created_at": -1,
+                  "_id": -1
+                },
+                "indexName": "reviews_by_target_recent",
+                "isMultiKey": false,
+                "multiKeyPaths": {
+                  "target_type": [],
+                  "target_id": [],
+                  "created_at": [],
+                  "_id": []
+                },
+                "isUnique": false,
+                "isSparse": false,
+                "isPartial": false,
+                "indexVersion": 2,
+                "direction": "forward",
+                "indexBounds": {
+                  "target_type": [
+                    "[\"destination\", \"destination\"]"
+                  ],
+                  "target_id": [
+                    "[\"e0d53cda-5d24-545a-acbb-2391dfa30028\", \"e0d53cda-5d24-545a-acbb-2391dfa30028\"]"
+                  ],
+                  "created_at": [
+                    "[MaxKey, MinKey]"
+                  ],
+                  "_id": [
+                    "[MaxKey, MinKey]"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "execution_stats": {
+          "executionSuccess": true,
+          "nReturned": 5,
+          "executionTimeMillis": 0,
+          "totalKeysExamined": 5,
+          "totalDocsExamined": 5,
+          "executionStages": {
+            "isCached": false,
+            "stage": "LIMIT",
+            "nReturned": 5,
+            "executionTimeMillisEstimate": 0,
+            "works": 6,
+            "advanced": 5,
+            "needTime": 0,
+            "needYield": 0,
+            "saveState": 0,
+            "restoreState": 0,
+            "isEOF": 1,
+            "limitAmount": 5,
+            "inputStage": {
+              "stage": "PROJECTION_SIMPLE",
+              "nReturned": 5,
+              "executionTimeMillisEstimate": 0,
+              "works": 5,
+              "advanced": 5,
+              "needTime": 0,
+              "needYield": 0,
+              "saveState": 0,
+              "restoreState": 0,
+              "isEOF": 0,
+              "transformBy": {
+                "rating": 1,
+                "comment": 1,
+                "created_at": 1,
+                "user_id": 1,
+                "language": 1
+              },
+              "inputStage": {
+                "stage": "FETCH",
+                "nReturned": 5,
+                "executionTimeMillisEstimate": 0,
+                "works": 5,
+                "advanced": 5,
+                "needTime": 0,
+                "needYield": 0,
+                "saveState": 0,
+                "restoreState": 0,
+                "isEOF": 0,
+                "docsExamined": 5,
+                "alreadyHasObj": 0,
+                "inputStage": {
+                  "stage": "IXSCAN",
+                  "nReturned": 5,
+                  "executionTimeMillisEstimate": 0,
+                  "works": 5,
+                  "advanced": 5,
+                  "needTime": 0,
+                  "needYield": 0,
+                  "saveState": 0,
+                  "restoreState": 0,
+                  "isEOF": 0,
+                  "keyPattern": {
+                    "target_type": 1,
+                    "target_id": 1,
+                    "created_at": -1,
+                    "_id": -1
+                  },
+                  "indexName": "reviews_by_target_recent",
+                  "isMultiKey": false,
+                  "multiKeyPaths": {
+                    "target_type": [],
+                    "target_id": [],
+                    "created_at": [],
+                    "_id": []
+                  },
+                  "isUnique": false,
+                  "isSparse": false,
+                  "isPartial": false,
+                  "indexVersion": 2,
+                  "direction": "forward",
+                  "indexBounds": {
+                    "target_type": [
+                      "[\"destination\", \"destination\"]"
+                    ],
+                    "target_id": [
+                      "[\"e0d53cda-5d24-545a-acbb-2391dfa30028\", \"e0d53cda-5d24-545a-acbb-2391dfa30028\"]"
+                    ],
+                    "created_at": [
+                      "[MaxKey, MinKey]"
+                    ],
+                    "_id": [
+                      "[MaxKey, MinKey]"
+                    ]
+                  },
+                  "keysExamined": 5,
+                  "seeks": 1,
+                  "dupsTested": 0,
+                  "dupsDropped": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "case": "destination_median",
+      "target": {
+        "target_type": "destination",
+        "target_id": "38cb2c09-090f-5a92-b3b9-b0012705e240"
+      },
+      "target_reviews": 237,
+      "natural_scan": {
+        "runs": 40,
+        "median_ms": 440.23269999888726,
+        "p95_ms": 487.5666000007186,
+        "samples_ms": [
+          422.71890002302825,
+          444.49860000167973,
+          436.73499999567866,
+          426.624499988975,
+          435.75929998769425,
+          424.9473000236321,
+          441.0167000023648,
+          473.60770002705976,
+          429.08090000855736,
+          441.3652000075672,
+          492.5256000133231,
+          438.0531999922823,
+          436.8696000019554,
+          437.143199989805,
+          410.1541999843903,
+          431.3644999929238,
+          450.2572999917902,
+          414.7864000115078,
+          436.1567000159994,
+          454.75279999664053,
+          412.55459998501465,
+          441.16139999823645,
+          481.68120000627823,
+          414.31330001796596,
+          412.47999999905005,
+          457.9933000204619,
+          445.366500003729,
+          449.26970000960864,
+          443.92639998113737,
+          405.9156000148505,
+          430.3696000133641,
+          464.27789999870583,
+          439.4486999954097,
+          438.586900010705,
+          460.71030001621693,
+          444.3623000115622,
+          452.367600024445,
+          518.8236999965739,
+          469.23670000978746,
+          487.5666000007186
+        ],
+        "winning_plan": {
+          "isCached": false,
+          "stage": "PROJECTION_SIMPLE",
+          "transformBy": {
+            "rating": 1,
+            "comment": 1,
+            "created_at": 1,
+            "user_id": 1,
+            "language": 1
+          },
+          "inputStage": {
+            "stage": "SORT",
+            "sortPattern": {
+              "created_at": -1,
+              "_id": -1
+            },
+            "memLimit": 104857600,
+            "limitAmount": 5,
+            "type": "simple",
+            "inputStage": {
+              "stage": "COLLSCAN",
+              "filter": {
+                "$and": [
+                  {
+                    "target_id": {
+                      "$eq": "38cb2c09-090f-5a92-b3b9-b0012705e240"
+                    }
+                  },
+                  {
+                    "target_type": {
+                      "$eq": "destination"
+                    }
+                  }
+                ]
+              },
+              "direction": "forward"
+            }
+          }
+        },
+        "execution_stats": {
+          "executionSuccess": true,
+          "nReturned": 5,
+          "executionTimeMillis": 452,
+          "totalKeysExamined": 0,
+          "totalDocsExamined": 500000,
+          "executionStages": {
+            "isCached": false,
+            "stage": "PROJECTION_SIMPLE",
+            "nReturned": 5,
+            "executionTimeMillisEstimate": 415,
+            "works": 500007,
+            "advanced": 5,
+            "needTime": 500001,
+            "needYield": 0,
+            "saveState": 23,
+            "restoreState": 23,
+            "isEOF": 1,
+            "transformBy": {
+              "rating": 1,
+              "comment": 1,
+              "created_at": 1,
+              "user_id": 1,
+              "language": 1
+            },
+            "inputStage": {
+              "stage": "SORT",
+              "nReturned": 5,
+              "executionTimeMillisEstimate": 382,
+              "works": 500007,
+              "advanced": 5,
+              "needTime": 500001,
+              "needYield": 0,
+              "saveState": 23,
+              "restoreState": 23,
+              "isEOF": 1,
+              "sortPattern": {
+                "created_at": -1,
+                "_id": -1
+              },
+              "memLimit": 104857600,
+              "limitAmount": 5,
+              "type": "simple",
+              "totalDataSizeSorted": 1804,
+              "usedDisk": false,
+              "spills": 0,
+              "spilledDataStorageSize": 0,
+              "inputStage": {
+                "stage": "COLLSCAN",
+                "filter": {
+                  "$and": [
+                    {
+                      "target_id": {
+                        "$eq": "38cb2c09-090f-5a92-b3b9-b0012705e240"
+                      }
+                    },
+                    {
+                      "target_type": {
+                        "$eq": "destination"
+                      }
+                    }
+                  ]
+                },
+                "nReturned": 237,
+                "executionTimeMillisEstimate": 371,
+                "works": 500001,
+                "advanced": 237,
+                "needTime": 499763,
+                "needYield": 0,
+                "saveState": 23,
+                "restoreState": 23,
+                "isEOF": 1,
+                "direction": "forward",
+                "docsExamined": 500000
+              }
+            }
+          }
+        }
+      },
+      "compound_index": {
+        "runs": 40,
+        "median_ms": 2.6972000050591305,
+        "p95_ms": 3.5902000090572983,
+        "samples_ms": [
+          2.8463000198826194,
+          2.833000005921349,
+          2.806600008625537,
+          2.6700000162236392,
+          3.315100009785965,
+          3.1017000146675855,
+          2.976999996462837,
+          3.1799999997019768,
+          3.5260000149719417,
+          3.572899993741885,
+          2.9937000072095543,
+          2.971400012029335,
+          2.6960000104736537,
+          2.514699997846037,
+          2.30089999968186,
+          3.2977999944705516,
+          3.1368000200018287,
+          2.406000014161691,
+          2.892799995606765,
+          3.5902000090572983,
+          5.47309999819845,
+          26.652000000467524,
+          2.634900010889396,
+          2.7867000026162714,
+          2.5451999972574413,
+          2.584200003184378,
+          2.6983999996446073,
+          2.5187999999616295,
+          2.1413000067695975,
+          2.1735999907832593,
+          2.4880999990273267,
+          2.894399978686124,
+          2.556799998274073,
+          2.1975999989081174,
+          2.267000003485009,
+          2.344700013054535,
+          2.16760000330396,
+          2.2800000151619315,
+          2.5722999998833984,
+          2.3443999816663563
+        ],
+        "winning_plan": {
+          "isCached": false,
+          "stage": "LIMIT",
+          "limitAmount": 5,
+          "inputStage": {
+            "stage": "PROJECTION_SIMPLE",
+            "transformBy": {
+              "rating": 1,
+              "comment": 1,
+              "created_at": 1,
+              "user_id": 1,
+              "language": 1
+            },
+            "inputStage": {
+              "stage": "FETCH",
+              "inputStage": {
+                "stage": "IXSCAN",
+                "keyPattern": {
+                  "target_type": 1,
+                  "target_id": 1,
+                  "created_at": -1,
+                  "_id": -1
+                },
+                "indexName": "reviews_by_target_recent",
+                "isMultiKey": false,
+                "multiKeyPaths": {
+                  "target_type": [],
+                  "target_id": [],
+                  "created_at": [],
+                  "_id": []
+                },
+                "isUnique": false,
+                "isSparse": false,
+                "isPartial": false,
+                "indexVersion": 2,
+                "direction": "forward",
+                "indexBounds": {
+                  "target_type": [
+                    "[\"destination\", \"destination\"]"
+                  ],
+                  "target_id": [
+                    "[\"38cb2c09-090f-5a92-b3b9-b0012705e240\", \"38cb2c09-090f-5a92-b3b9-b0012705e240\"]"
+                  ],
+                  "created_at": [
+                    "[MaxKey, MinKey]"
+                  ],
+                  "_id": [
+                    "[MaxKey, MinKey]"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "execution_stats": {
+          "executionSuccess": true,
+          "nReturned": 5,
+          "executionTimeMillis": 0,
+          "totalKeysExamined": 5,
+          "totalDocsExamined": 5,
+          "executionStages": {
+            "isCached": false,
+            "stage": "LIMIT",
+            "nReturned": 5,
+            "executionTimeMillisEstimate": 0,
+            "works": 6,
+            "advanced": 5,
+            "needTime": 0,
+            "needYield": 0,
+            "saveState": 0,
+            "restoreState": 0,
+            "isEOF": 1,
+            "limitAmount": 5,
+            "inputStage": {
+              "stage": "PROJECTION_SIMPLE",
+              "nReturned": 5,
+              "executionTimeMillisEstimate": 0,
+              "works": 5,
+              "advanced": 5,
+              "needTime": 0,
+              "needYield": 0,
+              "saveState": 0,
+              "restoreState": 0,
+              "isEOF": 0,
+              "transformBy": {
+                "rating": 1,
+                "comment": 1,
+                "created_at": 1,
+                "user_id": 1,
+                "language": 1
+              },
+              "inputStage": {
+                "stage": "FETCH",
+                "nReturned": 5,
+                "executionTimeMillisEstimate": 0,
+                "works": 5,
+                "advanced": 5,
+                "needTime": 0,
+                "needYield": 0,
+                "saveState": 0,
+                "restoreState": 0,
+                "isEOF": 0,
+                "docsExamined": 5,
+                "alreadyHasObj": 0,
+                "inputStage": {
+                  "stage": "IXSCAN",
+                  "nReturned": 5,
+                  "executionTimeMillisEstimate": 0,
+                  "works": 5,
+                  "advanced": 5,
+                  "needTime": 0,
+                  "needYield": 0,
+                  "saveState": 0,
+                  "restoreState": 0,
+                  "isEOF": 0,
+                  "keyPattern": {
+                    "target_type": 1,
+                    "target_id": 1,
+                    "created_at": -1,
+                    "_id": -1
+                  },
+                  "indexName": "reviews_by_target_recent",
+                  "isMultiKey": false,
+                  "multiKeyPaths": {
+                    "target_type": [],
+                    "target_id": [],
+                    "created_at": [],
+                    "_id": []
+                  },
+                  "isUnique": false,
+                  "isSparse": false,
+                  "isPartial": false,
+                  "indexVersion": 2,
+                  "direction": "forward",
+                  "indexBounds": {
+                    "target_type": [
+                      "[\"destination\", \"destination\"]"
+                    ],
+                    "target_id": [
+                      "[\"38cb2c09-090f-5a92-b3b9-b0012705e240\", \"38cb2c09-090f-5a92-b3b9-b0012705e240\"]"
+                    ],
+                    "created_at": [
+                      "[MaxKey, MinKey]"
+                    ],
+                    "_id": [
+                      "[MaxKey, MinKey]"
+                    ]
+                  },
+                  "keysExamined": 5,
+                  "seeks": 1,
+                  "dupsTested": 0,
+                  "dupsDropped": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "case": "destination_rare",
+      "target": {
+        "target_type": "destination",
+        "target_id": "9dc4cdaa-68d1-51ce-a2de-c8dec50fddc4"
+      },
+      "target_reviews": 144,
+      "natural_scan": {
+        "runs": 40,
+        "median_ms": 434.37114999687765,
+        "p95_ms": 473.5715000133496,
+        "samples_ms": [
+          430.15010000090115,
+          471.42849999363534,
+          429.73309999797493,
+          430.4427999886684,
+          460.18789999652654,
+          419.2533000023104,
+          410.25460002128966,
+          435.71069999597967,
+          427.06129999714904,
+          417.12870000628754,
+          462.6282000099309,
+          424.86379999900237,
+          411.14009998273104,
+          462.1908999979496,
+          485.4759000008926,
+          443.1539000070188,
+          451.68110000668094,
+          441.0298000148032,
+          479.0819000045303,
+          415.4624000075273,
+          415.92499997932464,
+          465.47650001593865,
+          440.5801000248175,
+          426.19279999053106,
+          442.1829999773763,
+          418.1397999927867,
+          432.56290000863373,
+          410.6943000224419,
+          444.5504999894183,
+          438.1883000023663,
+          422.4990000075195,
+          425.5548999935854,
+          437.46079999255016,
+          430.764500022633,
+          449.97139999759383,
+          433.03159999777563,
+          409.11390000837855,
+          440.4629000055138,
+          460.39019999443553,
+          473.5715000133496
+        ],
+        "winning_plan": {
+          "isCached": false,
+          "stage": "PROJECTION_SIMPLE",
+          "transformBy": {
+            "rating": 1,
+            "comment": 1,
+            "created_at": 1,
+            "user_id": 1,
+            "language": 1
+          },
+          "inputStage": {
+            "stage": "SORT",
+            "sortPattern": {
+              "created_at": -1,
+              "_id": -1
+            },
+            "memLimit": 104857600,
+            "limitAmount": 5,
+            "type": "simple",
+            "inputStage": {
+              "stage": "COLLSCAN",
+              "filter": {
+                "$and": [
+                  {
+                    "target_id": {
+                      "$eq": "9dc4cdaa-68d1-51ce-a2de-c8dec50fddc4"
+                    }
+                  },
+                  {
+                    "target_type": {
+                      "$eq": "destination"
+                    }
+                  }
+                ]
+              },
+              "direction": "forward"
+            }
+          }
+        },
+        "execution_stats": {
+          "executionSuccess": true,
+          "nReturned": 5,
+          "executionTimeMillis": 490,
+          "totalKeysExamined": 0,
+          "totalDocsExamined": 500000,
+          "executionStages": {
+            "isCached": false,
+            "stage": "PROJECTION_SIMPLE",
+            "nReturned": 5,
+            "executionTimeMillisEstimate": 459,
+            "works": 500007,
+            "advanced": 5,
+            "needTime": 500001,
+            "needYield": 0,
+            "saveState": 25,
+            "restoreState": 25,
+            "isEOF": 1,
+            "transformBy": {
+              "rating": 1,
+              "comment": 1,
+              "created_at": 1,
+              "user_id": 1,
+              "language": 1
+            },
+            "inputStage": {
+              "stage": "SORT",
+              "nReturned": 5,
+              "executionTimeMillisEstimate": 438,
+              "works": 500007,
+              "advanced": 5,
+              "needTime": 500001,
+              "needYield": 0,
+              "saveState": 25,
+              "restoreState": 25,
+              "isEOF": 1,
+              "sortPattern": {
+                "created_at": -1,
+                "_id": -1
+              },
+              "memLimit": 104857600,
+              "limitAmount": 5,
+              "type": "simple",
+              "totalDataSizeSorted": 1820,
+              "usedDisk": false,
+              "spills": 0,
+              "spilledDataStorageSize": 0,
+              "inputStage": {
+                "stage": "COLLSCAN",
+                "filter": {
+                  "$and": [
+                    {
+                      "target_id": {
+                        "$eq": "9dc4cdaa-68d1-51ce-a2de-c8dec50fddc4"
+                      }
+                    },
+                    {
+                      "target_type": {
+                        "$eq": "destination"
+                      }
+                    }
+                  ]
+                },
+                "nReturned": 144,
+                "executionTimeMillisEstimate": 428,
+                "works": 500001,
+                "advanced": 144,
+                "needTime": 499856,
+                "needYield": 0,
+                "saveState": 25,
+                "restoreState": 25,
+                "isEOF": 1,
+                "direction": "forward",
+                "docsExamined": 500000
+              }
+            }
+          }
+        }
+      },
+      "compound_index": {
+        "runs": 40,
+        "median_ms": 2.3772999848006293,
+        "p95_ms": 3.026100021088496,
+        "samples_ms": [
+          2.296899998327717,
+          2.1855999948456883,
+          2.376299991738051,
+          2.3782999778632075,
+          2.294600009918213,
+          2.2428999945987016,
+          2.3401000071316957,
+          2.344200009247288,
+          2.5130999856628478,
+          2.5932000135071576,
+          2.2120999929029495,
+          2.615500008687377,
+          2.273499994771555,
+          2.14540000888519,
+          2.2752999793738127,
+          2.4102999886963516,
+          2.5337999977637082,
+          2.319899998838082,
+          2.364799991482869,
+          2.5319000124000013,
+          2.6931000174954534,
+          3.04320000577718,
+          2.952700015157461,
+          2.5816999841481447,
+          2.465599973220378,
+          2.2452999837696552,
+          2.2295000089798123,
+          2.1120000164955854,
+          3.026100021088496,
+          3.3746999979484826,
+          2.717399998800829,
+          2.6199000130873173,
+          2.4719000211916864,
+          2.2148000134620816,
+          2.7159000164829195,
+          2.6289999950677156,
+          2.356200013309717,
+          2.130199980456382,
+          2.3640999861527234,
+          2.431000000797212
+        ],
+        "winning_plan": {
+          "isCached": false,
+          "stage": "LIMIT",
+          "limitAmount": 5,
+          "inputStage": {
+            "stage": "PROJECTION_SIMPLE",
+            "transformBy": {
+              "rating": 1,
+              "comment": 1,
+              "created_at": 1,
+              "user_id": 1,
+              "language": 1
+            },
+            "inputStage": {
+              "stage": "FETCH",
+              "inputStage": {
+                "stage": "IXSCAN",
+                "keyPattern": {
+                  "target_type": 1,
+                  "target_id": 1,
+                  "created_at": -1,
+                  "_id": -1
+                },
+                "indexName": "reviews_by_target_recent",
+                "isMultiKey": false,
+                "multiKeyPaths": {
+                  "target_type": [],
+                  "target_id": [],
+                  "created_at": [],
+                  "_id": []
+                },
+                "isUnique": false,
+                "isSparse": false,
+                "isPartial": false,
+                "indexVersion": 2,
+                "direction": "forward",
+                "indexBounds": {
+                  "target_type": [
+                    "[\"destination\", \"destination\"]"
+                  ],
+                  "target_id": [
+                    "[\"9dc4cdaa-68d1-51ce-a2de-c8dec50fddc4\", \"9dc4cdaa-68d1-51ce-a2de-c8dec50fddc4\"]"
+                  ],
+                  "created_at": [
+                    "[MaxKey, MinKey]"
+                  ],
+                  "_id": [
+                    "[MaxKey, MinKey]"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "execution_stats": {
+          "executionSuccess": true,
+          "nReturned": 5,
+          "executionTimeMillis": 0,
+          "totalKeysExamined": 5,
+          "totalDocsExamined": 5,
+          "executionStages": {
+            "isCached": false,
+            "stage": "LIMIT",
+            "nReturned": 5,
+            "executionTimeMillisEstimate": 0,
+            "works": 6,
+            "advanced": 5,
+            "needTime": 0,
+            "needYield": 0,
+            "saveState": 0,
+            "restoreState": 0,
+            "isEOF": 1,
+            "limitAmount": 5,
+            "inputStage": {
+              "stage": "PROJECTION_SIMPLE",
+              "nReturned": 5,
+              "executionTimeMillisEstimate": 0,
+              "works": 5,
+              "advanced": 5,
+              "needTime": 0,
+              "needYield": 0,
+              "saveState": 0,
+              "restoreState": 0,
+              "isEOF": 0,
+              "transformBy": {
+                "rating": 1,
+                "comment": 1,
+                "created_at": 1,
+                "user_id": 1,
+                "language": 1
+              },
+              "inputStage": {
+                "stage": "FETCH",
+                "nReturned": 5,
+                "executionTimeMillisEstimate": 0,
+                "works": 5,
+                "advanced": 5,
+                "needTime": 0,
+                "needYield": 0,
+                "saveState": 0,
+                "restoreState": 0,
+                "isEOF": 0,
+                "docsExamined": 5,
+                "alreadyHasObj": 0,
+                "inputStage": {
+                  "stage": "IXSCAN",
+                  "nReturned": 5,
+                  "executionTimeMillisEstimate": 0,
+                  "works": 5,
+                  "advanced": 5,
+                  "needTime": 0,
+                  "needYield": 0,
+                  "saveState": 0,
+                  "restoreState": 0,
+                  "isEOF": 0,
+                  "keyPattern": {
+                    "target_type": 1,
+                    "target_id": 1,
+                    "created_at": -1,
+                    "_id": -1
+                  },
+                  "indexName": "reviews_by_target_recent",
+                  "isMultiKey": false,
+                  "multiKeyPaths": {
+                    "target_type": [],
+                    "target_id": [],
+                    "created_at": [],
+                    "_id": []
+                  },
+                  "isUnique": false,
+                  "isSparse": false,
+                  "isPartial": false,
+                  "indexVersion": 2,
+                  "direction": "forward",
+                  "indexBounds": {
+                    "target_type": [
+                      "[\"destination\", \"destination\"]"
+                    ],
+                    "target_id": [
+                      "[\"9dc4cdaa-68d1-51ce-a2de-c8dec50fddc4\", \"9dc4cdaa-68d1-51ce-a2de-c8dec50fddc4\"]"
+                    ],
+                    "created_at": [
+                      "[MaxKey, MinKey]"
+                    ],
+                    "_id": [
+                      "[MaxKey, MinKey]"
+                    ]
+                  },
+                  "keysExamined": 5,
+                  "seeks": 1,
+                  "dupsTested": 0,
+                  "dupsDropped": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

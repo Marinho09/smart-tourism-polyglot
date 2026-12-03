@@ -1,0 +1,8 @@
+Dataset benchmark / seed 3303 / 2026-12-03 / f010d826-ba4b-5088-a25b-25a00e4f3ed1
+  destinations: 300
+  pois: 20,000
+  users: 50,000
+  reviews: 500,000
+  events: 0
+  embeddings: 20,000
+Dataset consistency verified.

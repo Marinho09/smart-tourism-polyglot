@@ -1,0 +1,28 @@
+{
+  "verified_at_utc": "2026-12-03T02:45:14.125828+00:00",
+  "raw_samples": {
+    "postgis": 600,
+    "mongodb": 480,
+    "qdrant": 960
+  },
+  "csv_summary_and_qdrant_recall_recomputed": true,
+  "application_indexes_preserved": true,
+  "counts_and_index_definitions_match_pre_and_post_measurement": true,
+  "existing_volumes_preserved": true,
+  "volume_names_after": [
+    "08f2e099206ea3952c3d99c22c5e834e8fa59e8e661d82ea3b5ab0308a8a90b6",
+    "416127e24a9cbc5f3d0021d1eb5cd898eb711540eb4359bc2e2a55072d717769",
+    "tabdd-m31-46167070_mongo_config",
+    "tabdd-m31-46167070_mongo_data",
+    "tabdd-m31-46167070_postgres_data",
+    "tabdd-m31-46167070_qdrant_snapshots",
+    "tabdd-m31-46167070_qdrant_storage",
+    "tabdd-m33-20261203_mongo_config",
+    "tabdd-m33-20261203_mongo_data",
+    "tabdd-m33-20261203_postgres_data",
+    "tabdd-m33-20261203_qdrant_snapshots",
+    "tabdd-m33-20261203_qdrant_storage"
+  ],
+  "full_dataset_consistency": true,
+  "poi_e5_vectors_verified": 20000
+}

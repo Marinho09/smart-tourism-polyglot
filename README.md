@@ -310,3 +310,76 @@ importação. São estatísticas dos dados sintéticos, sem medições de desemp
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `small` | 60/60 | 100/100 | 10/10 | 232/300 (77,33%) | 593/800 (74,13%) |
 | `benchmark` | 60/60 | 19 570/20 000 | 300/300 | 112 542/150 000 (75,03%) | 3 001 585/4 000 000 (75,04%) |
+
+## Experiências de indexação e reconciliação B06
+
+O [relatório do Milestone 3.3](docs/benchmarks/README.md) inclui a metodologia,
+os resultados medidos e os ficheiros de evidência.
+
+Usa um projeto Compose de experiências com os esquemas inicializados e dados
+importados. Os comandos leem a mesma configuração da ingestão. Para as
+medições finais, fixa as dimensões, a seed, as versões e os parâmetros e evita
+outras cargas em simultâneo. Um perfil `small` serve para validar o procedimento.
+
+```powershell
+./.venv/Scripts/python -m scripts.benchmarks postgis --runs 20
+./.venv/Scripts/python -m scripts.benchmarks mongodb --runs 20
+./.venv/Scripts/python -m scripts.benchmarks prepare-hnsw
+./.venv/Scripts/python -m scripts.benchmarks qdrant --runs 20 --top-k 10 --hnsw-ef 64
+```
+
+| Cenário | Comparação | Relatório JSON |
+| --- | --- | --- |
+| W03 PostgreSQL/PostGIS | A mesma consulta `ST_DWithin`, ordenada por proximidade com limite de 50, numa tabela temporária de POIs ativos antes e depois de criar o GiST | Mediana e p95 do cliente, seletividade, plano `EXPLAIN (ANALYZE, BUFFERS)` e tempo de criação do GiST |
+| W02 MongoDB | As cinco reviews mais recentes com `$natural` e com `reviews_by_target_recent`, em alvos com volumes distintos | Mediana e p95 do cliente, plano vencedor e `executionStats`, incluindo documentos e chaves examinados |
+| W04 Qdrant | As mesmas consultas E5 bilingues e filtros de categoria e raio em modo exato e aproximado | Mediana e p95 do cliente, candidatos, seletividade, configuração e Recall@k face ao resultado exato |
+
+Cada variante faz aquecimento e recolhe tempos de execução no cliente,
+incluindo transporte e leitura dos resultados. A codificação E5 das consultas
+fica fora da medição W04. O modo exato ignora o percurso HNSW. O modo
+aproximado permite que o planeador escolha o percurso segundo os filtros.
+O Recall@k usa o número de resultados exatos devolvidos como denominador.
+[Documentação Qdrant sobre indexação](https://qdrant.tech/documentation/manage-data/indexing/)
+
+`prepare-hnsw` altera explicitamente a configuração da coleção existente, sem
+a recriar nem apagar pontos. Os valores de experiência predefinidos são
+`m=16`, `ef_construct=100`, `full_scan_threshold=10` e
+`indexing_threshold=1` KiB, para tornar o índice disponível mesmo num conjunto
+pequeno. Usa este comando no projeto de experiências, pois a otimização pode
+consumir recursos e a configuração fica persistida. Com uma coleção vazia,
+o comando configura-a para a próxima carga. Com pontos, aguarda o índice e
+reporta o estado. W04 recusa medir enquanto a coleção ainda não estiver pronta.
+
+### Auditoria B06
+
+```powershell
+./.venv/Scripts/python -m scripts.reconcile --fail-on-drift
+./.venv/Scripts/python -m scripts.reconcile --enqueue-repairs
+```
+
+O modo predefinido é só de leitura. Compara os vetores e payloads com os POIs
+ativos, identifica pontos órfãos, recomputa os ratings a partir das reviews e
+verifica referências a utilizadores inexistentes ou em remoção. O JSON inclui
+o estado da fila, a idade do job por concluir mais antigo e a contagem de jobs
+em processamento acima do limite configurável. Com `--fail-on-drift`, o código
+de saída é 2 para divergências, jobs falhados ou processamento estagnado, e 1
+para erros de execução.
+
+`--enqueue-repairs` acrescenta apenas jobs de reindexação e de atualização
+de ratings. Pontos órfãos e problemas de remoção são reportados para revisão.
+O comando não executa jobs nem elimina dados. Corre a auditoria sem escritas
+concorrentes para evitar diferenças transitórias entre as três leituras.
+
+### Desempenho da ingestão
+
+```powershell
+./.venv/Scripts/python -m scripts.ingest_perf --profile small --seed 42001
+```
+
+Escolhe uma seed nova para cronometrar a primeira carga. O comando recusa
+reutilizar um catálogo já existente como primeira medição. Mantém o dataset
+carregado, verifica a consistência e repete a mesma configuração, registando
+tempos por fase e taxas de reviews, eventos e embeddings. O tempo dos vetores
+na primeira carga inclui a inicialização E5 e pode incluir o download se a cache
+estiver vazia. A repetição mede o carregamento idempotente. Os resultados podem
+ser redirecionados para um ficheiro JSON sem incluir as mensagens de progresso.

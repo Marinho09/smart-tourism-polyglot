@@ -204,11 +204,11 @@ Define `oldest_pending_job_age = now() - MIN(created_at)` over uncompleted eligi
 
 ### 6.6 B06 — concrete consistency checks
 
-A reproducible reconciliation script (`scripts/reconcile.py`, proposed) runs read-only comparisons first and can optionally enqueue repair jobs:
+The reconciliation script (`scripts/reconcile.py`) reads all three stores by default and can optionally enqueue vector upserts and rating refreshes:
 
-1. **POI vectors:** list active PostgreSQL POI IDs; compare with Qdrant IDs to find missing vectors. Detect Qdrant orphans for deleted/nonexistent POIs and validate payload fields (`category_id`, `destination_id`, coordinates) and an expected content/model fingerprint. Reindex/delete via jobs; do not depend only on the presence of a matching ID.
+1. **POI vectors:** compare active PostgreSQL POIs with Qdrant and validate the payload, vector shape and content/model fingerprint. Queue upserts for missing or stale points when requested. Points with a deleted or nonexistent POI are reported for review.
 2. **Rating projections:** for each target (including destinations), compute MongoDB review count/mean, compare with PostgreSQL `rating_count` and `rating_average` (same rounding rule); enqueue `REFRESH_RATING` when different. Sampling is acceptable for quick checks; full scans are needed for comprehensive reconciliation.
-3. **Deletion:** verify deleted users have no linked identifiable MongoDB activity or authored reviews and check no public read exposes deleted POIs/destinations. Follow up incomplete `DELETE_USER` jobs.
+3. **Deletion:** flag remaining identifiable MongoDB activity or reviews for missing or deletion-pending users, and flag pending accounts without an active `DELETE_USER` job. Public API visibility checks belong to the application milestone.
 4. **Job health:** report pending, failed, and stale processing jobs and age of the oldest unfinished job.
 
 Since a sampled audit can miss discrepancies, the full check is the correctness fallback after cross-database write failures. Repairs are idempotent and logged.
@@ -221,7 +221,7 @@ Since a sampled audit can miss discrepancies, the full check is the correctness 
 | MongoDB | **W02** five newest reviews of a target | No supporting compound index vs `{target_type, target_id, created_at, _id}` | `explain("executionStats")`, examined docs/keys, median/p95 timings |
 | Qdrant | **W04** semantic search with category/geo filters | Exact vector comparison vs approximate HNSW (and, if required, separately configured no-vector-index collection) | Query latency, top-k overlap/Recall@10, filter selectivity, indexing overhead |
 
-For Qdrant, `exact=True` **bypasses HNSW traversal but does not physically remove the index**; do not describe it as literally an unindexed collection. Compare matched configurations and multiple selective/broad inputs. All timings are **future measurements**, not current results.
+For Qdrant, `exact=True` bypasses HNSW traversal on the same collection. The approximate request allows the filter planner to choose the search path. The scripts compare matched workloads and selective and broad inputs. The README documents the commands and distinguishes a small validation run from measurements on the benchmark dataset.
 
 Other candidate indexes: PostgreSQL `(destination_id, category_id, id)` plus a category-only access path `(category_id, id)` for W01; `favorites(poi_id)` for target deletion; MongoDB target/date review index, partial author index for `user_id` of string type, one user/event/date compound activity index plus TTL on `created_at`; Qdrant keyword/integer/geo payload indexes for filter workload. Avoid indexing without workload justification because of write/storage cost.
 

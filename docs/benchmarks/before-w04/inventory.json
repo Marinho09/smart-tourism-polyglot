@@ -1,0 +1,177 @@
+{
+  "command": "inventory",
+  "host": "Windows-11-10.0.26200-SP0",
+  "python": "3.12.4",
+  "recorded_at_utc": "2026-12-03T02:44:10.299957+00:00",
+  "parameters": {
+    "command": "inventory",
+    "output_dir": "docs\\benchmarks\\before-w04"
+  },
+  "postgresql": {
+    "rows": {
+      "destinations": 300,
+      "categories": 6,
+      "points_of_interest": 20000,
+      "users": 50000,
+      "favorites": 150000,
+      "user_preferences": 100000,
+      "background_jobs": 40300
+    },
+    "indexes": {
+      "background_jobs_pending_uniq": "CREATE UNIQUE INDEX background_jobs_pending_uniq ON public.background_jobs USING btree (job_type, target_type, target_id) WHERE (status = 'pending'::text)",
+      "background_jobs_pkey": "CREATE UNIQUE INDEX background_jobs_pkey ON public.background_jobs USING btree (id)",
+      "background_jobs_poll_idx": "CREATE INDEX background_jobs_poll_idx ON public.background_jobs USING btree (status, available_at, created_at)",
+      "background_jobs_target_idx": "CREATE INDEX background_jobs_target_idx ON public.background_jobs USING btree (job_type, target_type, target_id)",
+      "categories_pkey": "CREATE UNIQUE INDEX categories_pkey ON public.categories USING btree (id)",
+      "categories_slug_key": "CREATE UNIQUE INDEX categories_slug_key ON public.categories USING btree (slug)",
+      "destinations_pkey": "CREATE UNIQUE INDEX destinations_pkey ON public.destinations USING btree (id)",
+      "favorites_pkey": "CREATE UNIQUE INDEX favorites_pkey ON public.favorites USING btree (user_id, poi_id)",
+      "favorites_poi_idx": "CREATE INDEX favorites_poi_idx ON public.favorites USING btree (poi_id)",
+      "points_of_interest_category_idx": "CREATE INDEX points_of_interest_category_idx ON public.points_of_interest USING btree (category_id, id)",
+      "points_of_interest_destination_category_idx": "CREATE INDEX points_of_interest_destination_category_idx ON public.points_of_interest USING btree (destination_id, category_id, id)",
+      "points_of_interest_location_gist_idx": "CREATE INDEX points_of_interest_location_gist_idx ON public.points_of_interest USING gist (location)",
+      "points_of_interest_pkey": "CREATE UNIQUE INDEX points_of_interest_pkey ON public.points_of_interest USING btree (id)",
+      "spatial_ref_sys_pkey": "CREATE UNIQUE INDEX spatial_ref_sys_pkey ON public.spatial_ref_sys USING btree (srid)",
+      "user_preferences_pkey": "CREATE UNIQUE INDEX user_preferences_pkey ON public.user_preferences USING btree (user_id, category_id)",
+      "users_email_key": "CREATE UNIQUE INDEX users_email_key ON public.users USING btree (email)",
+      "users_pkey": "CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)"
+    }
+  },
+  "mongodb": {
+    "reviews": {
+      "documents": 500000,
+      "indexes": {
+        "_id_": {
+          "v": 2,
+          "key": [
+            [
+              "_id",
+              1
+            ]
+          ]
+        },
+        "reviews_by_target_recent": {
+          "v": 2,
+          "key": [
+            [
+              "target_type",
+              1
+            ],
+            [
+              "target_id",
+              1
+            ],
+            [
+              "created_at",
+              -1
+            ],
+            [
+              "_id",
+              -1
+            ]
+          ]
+        },
+        "reviews_by_author_active": {
+          "v": 2,
+          "key": [
+            [
+              "user_id",
+              1
+            ]
+          ],
+          "partialFilterExpression": {
+            "user_id": {
+              "$type": "string"
+            }
+          }
+        }
+      }
+    },
+    "activity_events": {
+      "documents": 0,
+      "indexes": {
+        "_id_": {
+          "v": 2,
+          "key": [
+            [
+              "_id",
+              1
+            ]
+          ]
+        },
+        "events_by_user_type_recent": {
+          "v": 2,
+          "key": [
+            [
+              "user_id",
+              1
+            ],
+            [
+              "event_type",
+              1
+            ],
+            [
+              "created_at",
+              -1
+            ]
+          ]
+        },
+        "events_retention_12_months": {
+          "v": 2,
+          "key": [
+            [
+              "created_at",
+              1
+            ]
+          ],
+          "expireAfterSeconds": 31536000
+        }
+      }
+    }
+  },
+  "qdrant": {
+    "points": 20000,
+    "e5_revision_points": 20000,
+    "indexed_vectors": 20000,
+    "config": {
+      "params": {
+        "vectors": {
+          "size": 384,
+          "distance": "Cosine"
+        },
+        "shard_number": 1,
+        "replication_factor": 1,
+        "write_consistency_factor": 1,
+        "on_disk_payload": true
+      },
+      "hnsw_config": {
+        "m": 16,
+        "ef_construct": 100,
+        "full_scan_threshold": 10,
+        "max_indexing_threads": 0,
+        "on_disk": false
+      },
+      "optimizer_config": {
+        "deleted_threshold": 0.2,
+        "vacuum_min_vector_number": 1000,
+        "default_segment_number": 0,
+        "max_segment_size": null,
+        "memmap_threshold": null,
+        "indexing_threshold": 1,
+        "flush_interval_sec": 5,
+        "max_optimization_threads": null
+      },
+      "wal_config": {
+        "wal_capacity_mb": 32,
+        "wal_segments_ahead": 0,
+        "wal_retain_closed": 1
+      },
+      "quantization_config": null
+    },
+    "payload_indexes": {
+      "location": "geo",
+      "destination_id": "keyword",
+      "category_id": "integer"
+    }
+  }
+}

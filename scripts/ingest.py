@@ -9,6 +9,7 @@ from hashlib import sha256
 from itertools import batched
 from math import isclose, isfinite
 from pathlib import Path
+from time import perf_counter
 
 import psycopg
 from bson import ObjectId
@@ -194,15 +195,26 @@ def valid_vector(vector):
             and isclose(sum(value * value for value in vector), 1.0, abs_tol=0.001))
 
 
+def embedding_model():
+    from sentence_transformers import SentenceTransformer
+
+    model = SentenceTransformer(MODEL, revision=MODEL_REVISION, device="cpu",
+                                model_kwargs={"use_safetensors": True})
+    model.max_seq_length = 512
+    return model
+
+
 def needs_vector(point, payload):
     return (point is None or point.get("payload") != payload
             or type(point["payload"]["category_id"]) is not int
             or not valid_vector(point.get("vector")))
 
 
-def project_vectors(pg, data, batch_size, embedding_batch_size):
+def project_vectors(pg, data, batch_size, embedding_batch_size, vector_limit=None):
     model = None
-    for ids in batched(data.ids["pois"], batch_size):
+    poi_ids = data.ids["pois"][:vector_limit]
+    processed = 0
+    for ids in batched(poi_ids, batch_size):
         inputs = vector_inputs(pg, ids)
         existing = retrieve_vectors(ids)
         completed = jobs.targets(pg, VECTOR_JOB, "poi", ids, "completed")
@@ -223,11 +235,7 @@ def project_vectors(pg, data, batch_size, embedding_batch_size):
                            if needs_vector(current.get(str(identifier)), payload)]
                 if changes:
                     if model is None:
-                        from sentence_transformers import SentenceTransformer
-
-                        model = SentenceTransformer(MODEL, revision=MODEL_REVISION, device="cpu",
-                                                    model_kwargs={"use_safetensors": True})
-                        model.max_seq_length = 512
+                        model = embedding_model()
                     vectors = model.encode([row[1] for row in changes], batch_size=embedding_batch_size,
                                            normalize_embeddings=True, show_progress_bar=False).tolist()
                     points = []
@@ -239,6 +247,9 @@ def project_vectors(pg, data, batch_size, embedding_batch_size):
                     if result["status"] != "completed":
                         raise RuntimeError(f"Qdrant upsert did not complete: {result['status']}")
                 jobs.complete(cursor, claimed)
+        processed += len(ids)
+        if len(poi_ids) > batch_size:
+            print(f"Checked {processed:,}/{len(poi_ids):,} POI vectors.", flush=True)
 
 
 def verify_documents(collection, data, entity, batch_size):
@@ -322,6 +333,7 @@ def cli():
     parser.add_argument("--as-of", type=date.fromisoformat, default=date(2026, 12, 3))
     parser.add_argument("--batch-size", type=int, default=500)
     parser.add_argument("--embedding-batch-size", type=int, default=16)
+    parser.add_argument("--vector-limit", type=int, help="Project a resumable POI prefix in the vectors phase")
     for entity in ENTITIES:
         parser.add_argument("--" + entity, type=int)
     args = parser.parse_args()
@@ -333,6 +345,8 @@ def cli():
         parser.error("reviews and events must be between 0 and 2^32")
     if not 1 <= args.batch_size <= 1000 or not 1 <= args.embedding_batch_size <= 128:
         parser.error("batch size must be 1–1,000 and embedding batch size 1–128")
+    if args.vector_limit is not None and (args.phase != "vectors" or not 1 <= args.vector_limit <= sizes["pois"]):
+        parser.error("--vector-limit requires --phase vectors and a value between 1 and the POI count")
     anchor = datetime.combine(args.as_of, time.min, tzinfo=UTC)
     age = (datetime.now(UTC) - anchor).days
     if not 0 <= age < 305:
@@ -340,9 +354,15 @@ def cli():
     return parser, args, Dataset(args.profile, args.seed, anchor, sizes)
 
 
-def run(args, data):
+def configure():
     load_dotenv(Path(__file__).resolve().parents[1] / ".env", interpolate=False)
     os.environ["QDRANT_URL"] = setting("QDRANT_URL", f"http://127.0.0.1:{setting('QDRANT_HTTP_PORT', '6333')}")
+
+
+def run(args, data, *, require_new=False):
+    configure()
+    started = perf_counter()
+    timings = {}
     phases = PHASES if args.phase == "all" else (args.phase,)
     print(f"Dataset {data.profile} / seed {data.seed} / {data.anchor.date()} / {data.namespace}", flush=True)
     with ExitStack() as stack:
@@ -350,6 +370,11 @@ def run(args, data):
         locked, = pg.execute("SELECT pg_try_advisory_lock(384202603)").fetchone()
         if not locked:
             raise RuntimeError("Another tourism ingestion or verification is running.")
+        if require_new:
+            for ids in batched(data.ids["destinations"], args.batch_size):
+                if pg.execute("SELECT EXISTS (SELECT 1 FROM destinations WHERE id = ANY(%s))",
+                              (list(ids),)).fetchone()[0]:
+                    raise RuntimeError("Ingestion timing requires a new dataset. Choose a different --seed.")
         if pg.execute("SELECT to_regclass('public.background_jobs_pending_uniq')").fetchone()[0] is None:
             raise RuntimeError("Apply PostgreSQL migration 001_pending_jobs.sql before ingestion.")
         if pg.execute("SELECT EXISTS (SELECT 1 FROM destinations WHERE description LIKE %s)",
@@ -363,22 +388,34 @@ def run(args, data):
         if "vectors" in phases or "verify" in phases:
             qdrant.verify_schema()
         if "catalog" in phases:
+            start = perf_counter()
             catalog(pg, data, args.batch_size)
+            timings["catalog"] = perf_counter() - start
             print("Catalog imported.", flush=True)
         ensure_active(pg, data, args.batch_size)
         if "reviews" in phases:
+            start = perf_counter()
             ingest_documents(mongo.reviews, data, "reviews", args.batch_size)
             project_ratings(pg, mongo.reviews, data, args.batch_size)
+            timings["reviews_and_ratings"] = perf_counter() - start
             print("Reviews imported and ratings projected.", flush=True)
         if "events" in phases:
+            start = perf_counter()
             ingest_documents(mongo.activity_events, data, "events", args.batch_size)
+            timings["events"] = perf_counter() - start
             print("Activity events imported.", flush=True)
         if "vectors" in phases:
-            project_vectors(pg, data, args.batch_size, args.embedding_batch_size)
+            start = perf_counter()
+            project_vectors(pg, data, args.batch_size, args.embedding_batch_size, args.vector_limit)
+            timings["vectors"] = perf_counter() - start
             print("POI embeddings projected.", flush=True)
         if "verify" in phases:
+            start = perf_counter()
             verify(pg, mongo, data, args.batch_size)
+            timings["verify"] = perf_counter() - start
             print("Dataset consistency verified.", flush=True)
+    timings["total"] = perf_counter() - started
+    return timings
 
 
 if __name__ == "__main__":

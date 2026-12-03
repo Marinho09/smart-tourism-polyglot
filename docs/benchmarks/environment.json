@@ -1,0 +1,47 @@
+{
+  "project": "tabdd-m33-20261203",
+  "cpu": "AMD Ryzen 7 5800H with Radeon Graphics",
+  "host_logical_cpus": 16,
+  "host_runtime_memory_bytes": 16536301568,
+  "docker_engine": "27.2.0",
+  "docker_logical_cpus": 16,
+  "docker_memory_bytes": 8011464704,
+  "docker_os": "Docker Desktop",
+  "docker_architecture": "x86_64",
+  "omp_threads": 6,
+  "image_digests": {
+    "postgis/postgis:17-3.6": "postgis/postgis@sha256:1ac10b2551ba84ae05db8e7da477afcd0a3fede99bcb7705da2ee157390cb095",
+    "mongo:8.0.34-noble": "mongo@sha256:3c64937121b9437095921c4bb2569911084c05f7b88e4a263d62a8959d2b2399",
+    "qdrant/qdrant:v1.16.3": "qdrant/qdrant@sha256:0425e3e03e7fd9b3dc95c4214546afe19de2eb2e28ca621441a56663ac6e1f46"
+  },
+  "baseline_git_head": "6124954eee4df0a5215a0d7209956f661c012aa2",
+  "benchmark_script_sha256": "07a68df5c6d84152d986769a62cc3efea9d6c66cc1c63e78d6d8946e8a95e0d1",
+  "dataset_arguments": [
+    "--profile",
+    "benchmark",
+    "--seed",
+    "3303",
+    "--as-of",
+    "2026-12-03",
+    "--events",
+    "0",
+    "--batch-size",
+    "1000",
+    "--embedding-batch-size",
+    "64"
+  ],
+  "volume_names": [
+    "08f2e099206ea3952c3d99c22c5e834e8fa59e8e661d82ea3b5ab0308a8a90b6",
+    "416127e24a9cbc5f3d0021d1eb5cd898eb711540eb4359bc2e2a55072d717769",
+    "tabdd-m31-46167070_mongo_config",
+    "tabdd-m31-46167070_mongo_data",
+    "tabdd-m31-46167070_postgres_data",
+    "tabdd-m31-46167070_qdrant_snapshots",
+    "tabdd-m31-46167070_qdrant_storage",
+    "tabdd-m33-20261203_mongo_config",
+    "tabdd-m33-20261203_mongo_data",
+    "tabdd-m33-20261203_postgres_data",
+    "tabdd-m33-20261203_qdrant_snapshots",
+    "tabdd-m33-20261203_qdrant_storage"
+  ]
+}

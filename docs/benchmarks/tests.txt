@@ -1,0 +1,43 @@
+test_append_coalesce_and_complete_only_claimed_job (test_background_jobs.BackgroundJobTests.test_append_coalesce_and_complete_only_claimed_job) ... ok
+test_migration_rejects_duplicates_without_losing_rows (test_background_jobs.BackgroundJobTests.test_migration_rejects_duplicates_without_losing_rows) ... ok
+test_rollback_and_delayed_retry_for_user_deletion (test_background_jobs.BackgroundJobTests.test_rollback_and_delayed_retry_for_user_deletion) ... ok
+Dataset small / seed 3101 / 2026-12-03 / 38127a0b-937e-5480-932b-fcffb7191cdd
+Catalog imported.
+Reviews imported and ratings projected.
+Activity events imported.
+POI embeddings projected.
+  destinations: 10
+  pois: 100
+  users: 100
+  reviews: 500
+  events: 1,000
+  embeddings: 100
+Dataset consistency verified.
+Dataset small / seed 3101 / 2026-12-03 / 38127a0b-937e-5480-932b-fcffb7191cdd
+Catalog imported.
+Reviews imported and ratings projected.
+Activity events imported.
+Checked 30/100 POI vectors.
+Checked 60/100 POI vectors.
+Checked 90/100 POI vectors.
+Checked 100/100 POI vectors.
+POI embeddings projected.
+  destinations: 10
+  pois: 100
+  users: 100
+  reviews: 500
+  events: 1,000
+  embeddings: 100
+Dataset consistency verified.
+test_small_replay_preserves_database_and_job_counts (test_ingest_integration.IngestIntegrationTests.test_small_replay_preserves_database_and_job_counts) ... ok
+test_activity_and_review_extension_preserves_existing_prefix (test_tourism_data.DatasetTests.test_activity_and_review_extension_preserves_existing_prefix) ... ok
+test_benchmark_event_stream_can_be_partially_consumed (test_tourism_data.DatasetTests.test_benchmark_event_stream_can_be_partially_consumed) ... ok
+test_geography_semantic_diversity_and_personalization (test_tourism_data.DatasetTests.test_geography_semantic_diversity_and_personalization) ... ok
+test_repeatable_rows_and_namespaces (test_tourism_data.DatasetTests.test_repeatable_rows_and_namespaces) ... ok
+test_seed_changes_catalog_and_is_stable_across_processes (test_tourism_data.DatasetTests.test_seed_changes_catalog_and_is_stable_across_processes) ... ok
+test_small_counts_and_references (test_tourism_data.DatasetTests.test_small_counts_and_references) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 21.802s
+
+OK
