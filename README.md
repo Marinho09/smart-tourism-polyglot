@@ -492,12 +492,19 @@ $env:TOURISM_API_URL = 'http://127.0.0.1:8000'
 ./.venv/Scripts/python -m streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
 ```
 
-Open [Smart Tourism](http://127.0.0.1:8501). Browse **Discover** and
-**Destinations**, select places by name in **Place Details**, or use
-**Explore Map** to see a page of nearby result pins. **Search** accepts queries
-in Portuguese or English. The controls are in English. Use **For You** for
-recommendations and **Saved Destinations** to manage your list. **My Account**
-includes profiles, preferences, activity and review management.
+Open [Smart Tourism](http://127.0.0.1:8501). Browse featured destinations and
+categories in **Discover**, or use its search box to start a semantic search.
+**Explore Map** opens with pins and lets you filter by city and category.
+Choose **Around city centre** for a radius search around the destination's
+recorded centre or **Custom location** to enter coordinates. Radius
+searches show distances from the centre. **Reset filters** returns to the
+unfiltered first page. Select a pin and click **Open selected place**, or
+use **Focus on map** on a result. **Search** accepts Portuguese or English
+queries. The controls are in English. **For You** presents your
+recommendations, **Saved Places** collects saved destinations, and
+**Profile** includes editing, preferences, activity and review management.
+The photo credits are available in the app and in the
+[local asset documentation](frontend/assets/README.md).
 After updating the checkout, restart both FastAPI and Streamlit so they reload
 the shared response models. For My Account, first verify that
 `Invoke-RestMethod 'http://127.0.0.1:8000/users?limit=1'` returns a page
@@ -506,8 +513,9 @@ Open details from any result card. Nearby radius inputs use kilometres,
 and semantic queries accept Portuguese or English. The first semantic
 request may take longer while FastAPI loads E5.
 
-Choose a name in **My Account** and click **Use demo profile**. The sidebar
-shows the active name and offers **Switch profile** and **Clear selection**.
+Choose a name in **Profile** and click **Use demo profile**. The header
+shows the active name, with **Switch profile** and **Clear selection** in
+the **Demo profile** menu.
 The `demo` URL parameter contains the selected demo profile UUID. Reloading
 or reopening that exact URL restores the profile through FastAPI. Opening
 the bare application URL starts as a guest. Treat the URL as shareable demo
@@ -534,6 +542,59 @@ $env:RUN_FRONTEND_INTEGRATION = '1'
 ./.venv/Scripts/python -m unittest discover -s frontend/tests -p test_frontend_live.py -v
 Remove-Item Env:RUN_FRONTEND_INTEGRATION
 ```
+
+## Dataset `demo` · ambiente isolado
+
+A edição editorial está disponível numa pré-visualização separada. Inclui os
+comandos de validação, troca de ambiente e regresso à versão anterior no
+[guia do catálogo editorial](docs/editorial-demo-catalogue.md). Os comandos
+abaixo continuam a apontar para a edição clássica.
+
+O perfil `demo` tem **40 zonas em 10 cidades, 400 POIs, 100 perfis
+sintéticos, 1 600 reviews, 4 000 eventos e 400 embeddings E5**. Usa os
+nomes de zonas reais como referência. Os locais, coordenadas aproximadas,
+descrições e interações são dados de demonstração. Cada zona recebe 10 POIs.
+Os favoritos de POIs alimentam recomendações e também dão origem a favoritos
+de destinos, que podem ser vistos em **Saved Places**.
+
+Exemplos das zonas usadas incluem a Praia Fluvial de Adaúfe, a Praia de
+São Jacinto, a Praia das Maçãs e a Praia Formosa. A categoria Praia fica
+reservada a zonas com referência costeira ou fluvial. As zonas escolhidas
+para Lisboa e Évora não incluem praias.
+[Braga](https://www.cm-braga.pt/pt/1201/viver/ambiente/praias-fluviais/item/item-1-761) ·
+[Aveiro](https://www.cm-aveiro.pt/visitantes/visitar/praia-de-sao-jacinto) ·
+[Sintra](https://visitsintra.travel/pt/visitar/praias/praia-das-macas) ·
+[Madeira](https://visitmadeira.com/pt/o-que-fazer/viver-a-cidade-do-funchal/aproveitar-o-mar/praia-formosa/)
+
+No PowerShell, na raiz, com a mesma `.env` local e dependências instaladas:
+
+```powershell
+./scripts/demo.ps1 -Mode load
+./scripts/demo.ps1 -Mode status
+./scripts/demo.ps1 -Mode verify
+```
+
+O script cria o projeto Compose `smart-tourism-demo` com volumes próprios.
+Usa PostgreSQL em `25436`, MongoDB em `47021`, Qdrant HTTP em `26341` e
+Qdrant gRPC em `26342`. Repetir `load` no mesmo catálogo permite retomar a
+ingestão, reutiliza os vetores válidos e repõe os favoritos de origem que
+tenham sido removidos. Mantém a data `-AsOf` entre execuções. A data faz parte
+da identidade do dataset e deve ficar dentro da janela de retenção dos
+eventos quando se cria uma instalação nova.
+
+Para comparar lado a lado, abre dois outros terminais:
+
+```powershell
+# Terminal 1
+./scripts/demo.ps1 -Mode api
+# Terminal 2
+./scripts/demo.ps1 -Mode frontend
+```
+
+O novo [dashboard demo](http://127.0.0.1:18536) liga ao
+[FastAPI demo](http://127.0.0.1:18036/docs). O dashboard original do perfil
+`small` usa a configuração anterior. No seletor **City or destination**,
+escreve o nome da cidade para encontrar as suas quatro zonas.
 
 ## Perfis, favoritos, atividade e reviews · W06–W10
 

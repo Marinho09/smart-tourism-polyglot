@@ -34,6 +34,7 @@ class AccountViewTests(unittest.TestCase):
             f"{user_path}/activity": {"items": [], "next_offset": None},
             f"{user_path}/reviews": {"items": [], "next_offset": None},
             f"{user_path}/recommendations": {"strategy": "personalized", "items": [], "degraded_sources": []},
+            f"/users/{OTHER}/preferences": {"category_ids": []},
             f"/users/{OTHER}/recommendations": {"strategy": "popular", "items": [], "degraded_sources": []},
         }
         responses[f"/users/{OTHER}"] = {**responses[user_path], **other_user}
@@ -56,7 +57,7 @@ class AccountViewTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertFalse(app.error)
             self.assertEqual(app.selectbox(key="account_picker").options,
-                             ["Choose a profile", "Demo Visitor · 12345678", "Another Visitor · 12345679"])
+                             ["Choose a profile", "Demo Visitor", "Another Visitor"])
             self.assertEqual(app.text_input(key="create:name").value, "")
             self.assertEqual(app.text_input(key="create:email").value, "")
             self.assertIn("Create profile", [button.label for button in app.button])
@@ -95,7 +96,7 @@ class AccountViewTests(unittest.TestCase):
             self.assertFalse(fresh.exception)
             self.assertFalse(fresh.error)
             self.assertEqual(fresh.session_state["active_demo_user"], USER)
-            self.assertIn("Demo Visitor", [item.value for item in fresh.sidebar.text])
+            self.assertIn("Demo Visitor", [item.value for item in fresh.text])
             next(button for button in fresh.button if button.label == "Get recommendations").click().run()
             self.assertEqual(fresh.session_state["recommendations"][0], str(USER))
 
@@ -104,7 +105,7 @@ class AccountViewTests(unittest.TestCase):
             next(button for button in fresh.button if button.label == "Use demo profile").click().run()
             self.assertFalse(fresh.exception)
             self.assertFalse(fresh.error)
-            self.assertIn("Another Visitor", [item.value for item in fresh.sidebar.text])
+            self.assertIn("Another Visitor", [item.value for item in fresh.text])
             self.assertNotIn("recommendations", fresh.session_state)
             fresh.radio(key="navigation").set_value("For You").run()
             next(button for button in fresh.button if button.label == "Get recommendations").click().run()

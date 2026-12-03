@@ -7,13 +7,17 @@ from hashlib import sha256
 from random import Random
 from uuid import NAMESPACE_URL, uuid5
 
+from scripts.demo_editorial import LAND_CENTRES, editorial_coordinates, editorial_copy, editorial_review
+from scripts.demo_zones import DEMO_ZONES
 from scripts.tourism_descriptions import describe
 
 ENTITIES = ("destinations", "pois", "users", "reviews", "events")
 PROFILES = {
     "small": (10, 100, 100, 500, 1_000),
+    "demo": (sum(map(len, DEMO_ZONES.values())), 400, 100, 1_600, 4_000),
     "benchmark": (300, 20_000, 50_000, 500_000, 5_000_000),
 }
+DEMO_EDITIONS = ("classic", "editorial")
 PLACES = (
     ("Porto", "Norte", -8.61, 41.15),
     ("Braga", "Norte", -8.43, 41.55),
@@ -64,11 +68,17 @@ class Dataset:
     seed: int
     anchor: datetime
     sizes: dict
+    demo_edition: str = "editorial"
+
+    @property
+    def is_editorial(self):
+        return self.profile == "demo" and self.demo_edition == "editorial"
 
     @cached_property
     def namespace(self):
         catalog = ":".join(str(self.sizes[entity]) for entity in ENTITIES[:3])
-        return uuid5(NAMESPACE_URL, f"tabdd-tourism-v2:{self.profile}:{self.seed}:{self.anchor.date()}:{catalog}")
+        version = "tabdd-tourism-editorial-v1" if self.is_editorial else "tabdd-tourism-v2"
+        return uuid5(NAMESPACE_URL, f"{version}:{self.profile}:{self.seed}:{self.anchor.date()}:{catalog}")
 
     @cached_property
     def ids(self):
@@ -86,8 +96,19 @@ class Dataset:
     def created_at(self):
         return self.anchor - timedelta(days=180)
 
+    def demo_zone(self, index):
+        district, city = divmod(index, len(PLACES))
+        return DEMO_ZONES[PLACES[city][0]][district]
+
     @cached_property
     def destination_centers(self):
+        if self.profile == "demo":
+            centers = []
+            for i in range(self.sizes["destinations"]):
+                zone, lon, lat, _ = self.demo_zone(i)
+                city = PLACES[i % len(PLACES)][0]
+                centers.append(LAND_CENTRES.get((city, zone), (lon, lat)) if self.is_editorial else (lon, lat))
+            return tuple(centers)
         rng = self.rng("destinations")
         # Spread districts across a local grid, with bounded within-cell jitter.
         centers = []
@@ -104,6 +125,12 @@ class Dataset:
         for i, identifier in enumerate(self.ids["destinations"]):
             city, region, _, _ = PLACES[i % len(PLACES)]
             lon, lat = self.destination_centers[i]
+            if self.profile == "demo":
+                zone, *_ = self.demo_zone(i)
+                yield (identifier, f"{city} · {zone}",
+                       f"Catálogo de demonstração de {zone}, {city}, com locais e visitas simulados.",
+                       region, lon, lat, self.created_at())
+                continue
             district = i // len(PLACES) + 1
             yield (identifier, f"{city} · zona {district:02d}", f"Zona turística simulada na região de {city}.",
                    region, lon, lat, self.created_at())
@@ -111,7 +138,10 @@ class Dataset:
     def poi_category(self, i):
         lap, destination = divmod(i, self.sizes["destinations"])
         district, city = divmod(destination, len(PLACES))
-        return CATEGORIES[(lap + district + city) % len(CATEGORIES)]
+        categories = CATEGORIES
+        if self.profile == "demo" and self.demo_zone(destination)[3] is None:
+            categories = CATEGORIES[:-1]
+        return categories[(lap + district + city) % len(categories)]
 
     def pois(self, category_ids):
         geometry = self.rng("poi-locations")
@@ -122,14 +152,35 @@ class Dataset:
             city, _, _, _ = PLACES[city_index]
             slug, label = self.poi_category(i)
             lon, lat = self.destination_centers[destination]
+            if self.is_editorial:
+                zone, _, _, shore = self.demo_zone(destination)
+                cycle = i // (self.sizes["destinations"] * (6 if shore else 5))
+                name, description = editorial_copy(slug, city, destination // len(PLACES),
+                                                   city_index, cycle, shore, text)
+                point = editorial_coordinates(slug, city, zone, (lon, lat), geometry)
+                yield (identifier, self.ids["destinations"][destination], category_ids[slug], name, description,
+                       *point, self.created_at())
+                continue
             spread = .012
             shore = None
-            if slug == "beach":
+            if self.profile == "demo":
+                zone, _, _, shore = self.demo_zone(destination)
+                spread = .0007 if slug == "beach" else .0018
+                context = f"{zone}, {city}"
+                name = f"{label} {i // self.sizes['destinations'] + 1:02d} · {context}"
+            else:
+                context = city
+                name = f"{label} {i + 1:05d} · {city}"
+            if self.profile != "demo" and slug == "beach":
                 lon, lat, shore = WATERFRONTS[city_index]
                 spread = .002
-            description = describe(text, slug, city, shore, text.random() < .4)
+            english = text.random() < .4
+            if self.profile == "demo" and slug == "beach" and shore == "freshwater":
+                cycle = i // (self.sizes["destinations"] * len(CATEGORIES))
+                english = (cycle + city_index // 2) % 2 == 1
+            description = describe(text, slug, context, shore, english)
             yield (identifier, self.ids["destinations"][destination], category_ids[slug],
-                   f"{label} {i + 1:05d} · {city}", description,
+                   name, description,
                    round(lon + geometry.uniform(-spread, spread), 6),
                    round(lat + geometry.uniform(-spread, spread), 6), self.created_at())
 
@@ -173,19 +224,44 @@ class Dataset:
             for poi in rng.sample(preferred, favored_count) + rng.sample(explore, count - favored_count):
                 yield user, poi, self.created_at()
 
+    def destination_favorites(self):
+        destinations = {
+            poi: self.ids["destinations"][i % self.sizes["destinations"]]
+            for i, poi in enumerate(self.ids["pois"])
+        }
+        seen = set()
+        for user, poi, stamp in self.favorites():
+            pair = (user, destinations[poi])
+            if pair not in seen:
+                seen.add(pair)
+                yield (*pair, stamp)
+
     def reviews(self):
         rng = self.rng("reviews")
+        comments = self.rng("editorial-comments")
+        if self.is_editorial:
+            names = {row[0]: row[1] for row in self.destinations()}
+            names.update((row[0], row[3]) for row in self.pois(dict(CATEGORIES)))
         for i in range(self.sizes["reviews"]):
             target_type = "destination" if i % 5 == 0 else "poi"
             targets = self.ids["destinations" if target_type == "destination" else "pois"]
             target = targets[int(rng.random() ** 2 * len(targets))]
+            if self.profile == "demo":
+                order = i // 5 if target_type == "destination" else i - i // 5 - 1
+                if order < len(targets):
+                    target = targets[order]
             created = self.anchor - timedelta(seconds=rng.randrange(1, 150 * 86400))
             rating = rng.choice((1, 2, 3, 4, 4, 5, 5, 5))
             language = rng.choice(("pt", "pt", "en"))
+            if self.is_editorial:
+                language = "pt"
+                comment = editorial_review(comments, rating, names[target])
+            else:
+                comment = COMMENTS[language][rating - 1]
             yield {
                 "user_id": str(rng.choice(self.ids["users"])),
                 "target_type": target_type, "target_id": str(target), "rating": rating,
-                "comment": COMMENTS[language][rating - 1], "language": language,
+                "comment": comment, "language": language,
                 "created_at": created, "updated_at": created,
             }
 

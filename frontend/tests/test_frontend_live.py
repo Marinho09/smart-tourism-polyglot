@@ -4,6 +4,7 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
+from backend.app import schemas
 from frontend.api import ApiClient, api_url, demo_users
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
@@ -27,20 +28,37 @@ class FrontendLiveTests(unittest.TestCase):
 
         api = ApiClient(api_url())
         destinations, categories = api.destinations(), api.categories()
-        labeled(app.selectbox, "Destination").select(min(destinations, key=destinations.get))
-        labeled(app.selectbox, "Category").select(min(categories, key=categories.get))
+        chosen = min(destinations, key=destinations.get)
+        place = api.get("/pois", schemas.Page[schemas.Poi], {"destination_id": str(chosen), "limit": 1}).items[0]
+        labeled(app.selectbox, "Destination").select(chosen)
+        labeled(app.selectbox, "Category").select(place.category_id)
         labeled(app.button, "Apply filters").click().run()
         self.assert_ready(app)
         labeled(app.button, "View details").click().run()
         self.assert_ready(app)
-        self.assertEqual(app.radio(key="navigation").value, "POI Details")
+        self.assertEqual(app.session_state["detail_view"], "POI Details")
         self.assertIn("Recent reviews", [header.value for header in app.subheader])
         self.assertTrue(any("Latitude" in caption.value for caption in app.caption))
 
         app.radio(key="navigation").set_value("Nearby Places").run()
-        labeled(app.button, "Find nearby places").click().run()
+        self.assert_ready(app)
+        self.assertFalse(any(field.label == "Latitude" for field in app.number_input))
+        porto = next(identifier for identifier, name in destinations.items() if name.startswith("Porto"))
+        app.selectbox(key="map:city").select(porto).run()
+        self.assert_ready(app)
+        self.assertEqual(app.session_state["nearby_query"]["destination_id"], str(porto))
+        self.assertNotIn("lat", app.session_state["nearby_query"])
+        app.selectbox(key="map:centre").select("Around city centre").run()
         self.assert_ready(app)
         self.assertTrue(any("away" in caption.value for caption in app.caption))
+        self.assertFalse(any(field.label == "Latitude" for field in app.number_input))
+        app.selectbox(key="map:centre").select("Custom location").run()
+        self.assert_ready(app)
+        self.assertIsNotNone(app.number_input(key="map:lat"))
+        labeled(app.button, "Reset filters").click().run()
+        self.assert_ready(app)
+        self.assertEqual(app.session_state["nearby_query"], {"offset": 0})
+        self.assertFalse(app.number_input)
 
         app.radio(key="navigation").set_value("Semantic Search").run()
         app.checkbox(key="semantic_geo").check().run()

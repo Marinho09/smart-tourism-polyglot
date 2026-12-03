@@ -1,10 +1,14 @@
 [theme]
 base = "light"
-primaryColor = "#087F73"
-backgroundColor = "#FAF9F5"
-secondaryBackgroundColor = "#E8F0E9"
-textColor = "#18322C"
-font = "sans serif"
+primaryColor = "#173F38"
+backgroundColor = "#FAF8F4"
+secondaryBackgroundColor = "#D3E5DB"
+textColor = "#252B28"
+font = "system-ui"
+baseRadius = "large"
 
 [browser]
 gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"

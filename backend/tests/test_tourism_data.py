@@ -2,11 +2,14 @@ import os
 import subprocess
 import sys
 import unittest
+from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from itertools import islice
+from math import hypot
 
 from scripts.dataset_stats import measure
+from scripts.demo_editorial import LAND_CENTRES, SHORE_APPROACHES
 from scripts.tourism_data import CATEGORIES, ENTITIES, PLACES, PROFILES, Dataset
 
 
@@ -69,9 +72,10 @@ class DatasetTests(unittest.TestCase):
     def test_geography_semantic_diversity_and_personalization(self):
         for profile in PROFILES:
             with self.subTest(profile=profile):
-                data = dataset(profile)
+                data = replace(dataset(profile), demo_edition="classic")
                 stats = measure(data, event_limit=50_000)
-                self.assertEqual(stats["city_categories"], len(PLACES) * len(CATEGORIES))
+                if profile != "demo":
+                    self.assertEqual(stats["city_categories"], len(PLACES) * len(CATEGORIES))
                 self.assertEqual(stats["city_categories"], stats["expected_city_categories"])
                 self.assertFalse(stats["missing_city_categories"])
                 self.assertGreaterEqual(stats["distinct_descriptions"] / stats["pois"], .9)
@@ -90,6 +94,50 @@ class DatasetTests(unittest.TestCase):
                     "história local", "nature trails",
                 ):
                     self.assertIn(term, descriptions)
+
+    def test_demo_covers_named_zones_and_connects_seeded_interactions(self):
+        data = dataset("demo")
+        zones = {row[0]: row[1] for row in data.destinations()}
+        cities = Counter(zone.split(" · ")[0] for zone in zones.values())
+        self.assertEqual(cities, {city: 4 for city, *_ in PLACES})
+        pois = {row[0]: (row[1], row[2]) for row in data.pois({slug: slug for slug, _ in CATEGORIES})}
+        self.assertEqual(len(pois), 400)
+        self.assertEqual(Counter(zone for zone, _ in pois.values()), {zone: 10 for zone in zones})
+        self.assertEqual(len({zone for zone, _ in pois.values()}), 40)
+        self.assertNotEqual(data.namespace, dataset("small").namespace)
+        self.assertFalse(set(zones) & set(dataset("small").ids["destinations"]))
+        expected_saved = {(user, pois[poi][0]) for user, poi, _ in data.favorites()}
+        self.assertEqual({(user, zone) for user, zone, _ in data.destination_favorites()}, expected_saved)
+        review_targets = {(review["target_type"], review["target_id"]) for review in data.reviews()}
+        self.assertEqual(review_targets, {("destination", str(zone)) for zone in zones}
+                         | {("poi", str(poi)) for poi in pois})
+        self.assertEqual(list(data.pois(dict(CATEGORIES))), list(dataset("demo").pois(dict(CATEGORIES))))
+
+    def test_editorial_content_uses_unique_names_and_coherent_coordinates(self):
+        data = dataset("demo")
+        classic = replace(data, demo_edition="classic")
+        self.assertNotEqual(data.namespace, classic.namespace)
+        self.assertFalse(set(data.ids["pois"]) & set(classic.ids["pois"]))
+        rows = list(data.pois({slug: slug for slug, _ in CATEGORIES}))
+        destinations = {row[0]: (row[1], row[4:6]) for row in data.destinations()}
+        self.assertEqual(len({name.casefold() for _, _, _, name, *_ in rows}), 400)
+        self.assertEqual(len({description for _, _, _, _, description, *_ in rows}), 400)
+        self.assertEqual({row[2] for row in rows}, {slug for slug, _ in CATEGORIES})
+        for _, destination, slug, name, description, lon, lat, _ in rows:
+            label, centre = destinations[destination]
+            city, zone = label.split(" · ", 1)
+            self.assertNotRegex(name, r"\d")
+            self.assertIn(city, description)
+            self.assertIn(zone, description)
+            self.assertNotIn("Paragem turística perto de", description)
+            if slug == "beach":
+                anchor = SHORE_APPROACHES[(city, zone)]
+                self.assertLess(hypot(lon - anchor[0], lat - anchor[1]), .00015)
+            else:
+                self.assertLess(hypot(lon - centre[0], lat - centre[1]), .0015)
+                if (city, zone) in SHORE_APPROACHES:
+                    self.assertIn((city, zone), LAND_CENTRES)
+                    self.assertNotEqual(centre, SHORE_APPROACHES[(city, zone)])
 
     def test_seed_changes_catalog_and_is_stable_across_processes(self):
         command = """

@@ -77,17 +77,19 @@ class ApiClient:
         except (ValidationError, ValueError):
             raise ApiError("The API returned an unexpected response. Check that the frontend and API versions match.") from None
 
-    def destinations(self):
+    def destination_rows(self):
         offset = 0
-        destinations = {}
         while True:
             page = self.get("/destinations", schemas.Page[schemas.Destination], {"limit": 100, "offset": offset})
-            destinations.update((destination.id, destination.name) for destination in page.items)
+            yield from page.items
             if page.next_offset is None:
-                return destinations
+                return
             if not page.items or page.next_offset <= offset:
                 raise ApiError("The API returned invalid destination pagination.")
             offset = page.next_offset
+
+    def destinations(self):
+        return {destination.id: destination.name for destination in self.destination_rows()}
 
     def categories(self):
         return {row.id: row.name for row in self.get("/categories", list[schemas.Category])}
@@ -137,8 +139,12 @@ def filters(category, destination):
 
 def option_labels(values):
     counts = Counter(values.values())
-    return {identifier: label if counts[label] == 1 else f"{label} · {identifier}"
-            for identifier, label in values.items()}
+    seen = Counter()
+    labels = {}
+    for identifier, label in values.items():
+        seen[label] += 1
+        labels[identifier] = label if counts[label] == 1 else f"{label} · {seen[label]}"
+    return labels
 
 
 def geo_params(lat, lon, radius_km):

@@ -3,7 +3,8 @@
 import streamlit as st
 
 from backend.app import schemas
-from frontend.api import PAGE_SIZE, option_labels, rating_text
+from frontend.api import PAGE_SIZE, ApiError, option_labels, rating_text
+from frontend.presentation import destination_card
 from frontend.session import select_profile
 
 SECTIONS = ("Profile", "Preferences", "Destination favourites", "Activity history", "Reviews")
@@ -32,7 +33,9 @@ def account_picker(api):
     page = api.get("/users", schemas.Page[schemas.DemoUser], {"limit": page_size, "offset": offset})
     profiles = page.items
     choices = {"": "Choose a profile"}
-    choices.update({str(row.id): f"{row.display_name} · {str(row.id)[:8]}" for row in profiles})
+    for index, row in enumerate(profiles, start=offset + 1):
+        duplicated = sum(item.display_name == row.display_name for item in profiles) > 1
+        choices[str(row.id)] = f"{row.display_name} · Profile {index}" if duplicated else row.display_name
     with st.container(border=True):
         choice = st.selectbox("Demo profiles", list(choices), format_func=choices.get, key="account_picker")
         previous, onward, use = st.columns(3)
@@ -115,7 +118,7 @@ def poi_select(api, destinations, key):
     return places.get(identifier)
 
 
-def destinations_editor(api, user, path, destinations):
+def destinations_editor(api, user, path, destinations, *, open_details=None):
     base = f"{path}/favorites/destinations"
     with st.form(f"favorite:{user}"):
         choice = destination_select("Destination to save", destinations, f"favorite:choice:{user}")
@@ -128,16 +131,33 @@ def destinations_editor(api, user, path, destinations):
                 apply_change(user, "Destination saved.")
     page = api.get(base, schemas.Page[schemas.FavoriteDestination], {"limit": PAGE_SIZE, "offset": offset("favorites")})
     if not page.items:
-        st.info("There are no saved destinations on this page.")
-    for destination in page.items:
         with st.container(border=True):
-            st.subheader(destination.name)
-            st.caption(f"{destination.region} · Saved {destination.saved_at:%d %b %Y}")
-            if st.button("Remove from favourites", key=f"favorite:remove:{destination.id}"):
-                api.request("DELETE", f"{base}/{destination.id}")
-                set_offset("favorites", 0)
-                apply_change(user, "Destination removed from favourites.")
+            st.subheader("Your next trip starts here")
+            st.write("Save destinations to build a collection for later.")
+            if st.button("Discover destinations"):
+                st.session_state["pending_navigation"] = "Explore"
+                st.rerun()
+    for index in range(0, len(page.items), 3):
+        for column, destination in zip(st.columns(3), page.items[index:index + 3]):
+            with column, st.container(border=True):
+                destination_card(destination.name, destination.region, destination.rating_average,
+                                 destination.rating_count)
+                st.caption(f"Saved {destination.saved_at:%d %b %Y}")
+                if open_details:
+                    st.button("Explore destination", key=f"saved:open:{destination.id}", on_click=open_details,
+                              args=(destination.id,))
+                if st.button("Remove from favourites", key=f"favorite:remove:{destination.id}"):
+                    api.request("DELETE", f"{base}/{destination.id}")
+                    set_offset("favorites", 0)
+                    apply_change(user, "Destination removed from favourites.")
     paging("favorites", page.next_offset)
+
+
+def place_name(api, identifier):
+    try:
+        return api.get(f"/pois/{identifier}", schemas.Detail[schemas.Poi]).item.name
+    except ApiError:
+        return "Place details unavailable"
 
 
 def activity_history(api, user, path):
@@ -145,18 +165,22 @@ def activity_history(api, user, path):
                    {"limit": PAGE_SIZE, "offset": offset("activity")})
     if not page.items:
         st.info("There is no activity on this page. Open a POI and record a view to start your history.")
+    place_names = {}
     for event in page.items:
         with st.container(border=True):
             st.caption(f"{event.created_at:%d %b %Y · %H:%M} UTC")
             if isinstance(event, schemas.PoiViewEvent):
-                st.text(f"POI view · {event.poi_id}")
+                if event.poi_id not in place_names:
+                    place_names[event.poi_id] = place_name(api, event.poi_id)
+                st.text(f"POI view · {place_names[event.poi_id]}")
             else:
                 st.text(f"Semantic search · {event.details.query_text}")
     paging("activity", page.next_offset)
 
 
 def review_fields(prefix, review=None):
-    rating = st.slider("Rating", 1, 5, review.rating if review else 5, key=f"{prefix}:rating")
+    rating = st.select_slider("Rating", options=range(1, 6), value=review.rating if review else 5,
+                              format_func=lambda value: "★" * value, key=f"{prefix}:rating")
     comment = st.text_area("Review", value=review.comment if review else "", max_chars=3000, key=f"{prefix}:comment")
     language = st.text_input("Language code (optional)", value=(review.language or "") if review else "",
                              max_chars=16, placeholder="pt or en", key=f"{prefix}:language")
@@ -195,7 +219,7 @@ def review_editor(api, user, path, destinations):
         st.info("There are no reviews on this page.")
     for review in page.items:
         target = (destinations.get(review.target_id, "Destination unavailable") if review.target_type == "destination"
-                  else f"POI · {review.target_id}")
+                  else place_name(api, review.target_id))
         with st.container(border=True):
             st.caption(f"{target} · {review.rating} / 5 · {review.created_at:%d %b %Y}")
             st.text(review.comment)
@@ -214,9 +238,15 @@ def review_editor(api, user, path, destinations):
 
 
 def account(api, destinations, categories):
-    st.caption("Local demo profiles let you choose an identity in this session. They do not authenticate the user.")
-    account_picker(api)
     user = st.session_state.get("active_demo_user")
+    st.caption("Choose an identity for this local demo. Profiles do not provide authentication.")
+    if user:
+        picker = st.expander("Switch or create a demo profile", expanded=st.session_state.pop("expand_picker", False))
+        with picker:
+            account_picker(api)
+        st.header(st.session_state.get("active_demo_name", "Your profile"))
+    else:
+        account_picker(api)
     if user is None:
         st.info("Select or create a demo profile to manage its preferences, saved destinations, activity and reviews.")
         return
@@ -224,7 +254,10 @@ def account(api, destinations, categories):
     banner = st.session_state.pop("account_banner", None)
     if banner is not None and banner[0] == user:
         getattr(st, banner[1])(banner[2])
-    section = st.radio("Account section", SECTIONS, horizontal=True, key="account_section")
+    section = st.radio("Account section", SECTIONS, horizontal=True, key="account_section",
+                       format_func={"Profile": "Edit profile", "Preferences": "Travel preferences",
+                                    "Destination favourites": "Saved destinations", "Activity history": "Activity",
+                                    "Reviews": "My reviews"}.get)
     with st.spinner("Loading demo account…"):
         if section == "Profile":
             profile_editor(api, user, path)

@@ -19,7 +19,7 @@ from pymongo import MongoClient, UpdateOne
 from database.vector import init as qdrant
 from backend.app.embeddings import MODEL, MODEL_REVISION, MODEL_VERSION, embedding_model
 from scripts import background_jobs as jobs
-from scripts.tourism_data import CATEGORIES, ENTITIES, PROFILES, Dataset
+from scripts.tourism_data import CATEGORIES, DEMO_EDITIONS, ENTITIES, PROFILES, Dataset
 
 TEMPLATE = "v1"
 PHASES = ("catalog", "reviews", "events", "vectors", "verify")
@@ -27,6 +27,7 @@ TARGET_TABLES = {"destination": ("destinations", "destinations"), "poi": ("point
 VECTOR_JOB = "UPSERT_POI_VECTOR"
 RATING_JOB = "REFRESH_RATING"
 POINT = "ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography"
+DEMO_DATABASES = {"classic": "smart_tourism_demo", "editorial": "smart_tourism_editorial"}
 
 
 def catalog(pg, data, batch_size):
@@ -73,6 +74,13 @@ def catalog(pg, data, batch_size):
         for statement, rows in associations:
             for batch in batched(rows, batch_size):
                 cursor.executemany(statement, batch)
+        if data.profile == "demo":
+            for batch in batched(data.destination_favorites(), batch_size):
+                cursor.executemany(
+                    """INSERT INTO destination_favorites(user_id, destination_id, created_at)
+                       VALUES (%s, %s, %s) ON CONFLICT (user_id, destination_id) DO NOTHING""",
+                    batch,
+                )
 
 
 def categories(pg):
@@ -253,6 +261,19 @@ def verify_documents(collection, data, entity, batch_size):
 
 def verify(pg, mongo, data, batch_size):
     category_ids = categories(pg)
+    if data.is_editorial:
+        for batch in batched(data.pois(category_ids), batch_size):
+            expected = {row[0]: row[1:7] for row in batch}
+            actual = {
+                row[0]: row[1:] for row in pg.execute(
+                    """SELECT id, destination_id, category_id, name, description,
+                              ST_X(location::geometry), ST_Y(location::geometry)
+                       FROM points_of_interest WHERE id = ANY(%s)""",
+                    (list(expected),),
+                )
+            }
+            if actual != expected:
+                raise RuntimeError("Stored editorial POIs differ from the deterministic catalogue.")
     for table, field, rows in (
         ("user_preferences", "category_id", data.preferences(category_ids)),
         ("favorites", "poi_id", data.favorites()),
@@ -268,6 +289,15 @@ def verify(pg, mongo, data, batch_size):
             ))
             if actual != expected:
                 raise RuntimeError(f"Inconsistent PostgreSQL dataset associations in {table}")
+    if data.profile == "demo":
+        saved = set(pg.execute(
+            "SELECT user_id, destination_id FROM destination_favorites WHERE user_id = ANY(%s)",
+            (list(data.ids["users"]),),
+        ))
+        expected = {(user, destination) for user, destination, _ in data.destination_favorites()}
+        if not expected <= saved:
+            raise RuntimeError("Missing seeded destination favourites.")
+        print(f"  destination favorites: {len(expected):,}")
     for entity, collection in (("reviews", mongo.reviews), ("events", mongo.activity_events)):
         verify_documents(collection, data, entity, batch_size)
     for target_type, table, ids in target_batches(data, batch_size):
@@ -318,6 +348,7 @@ def mongo_connect():
 def cli():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=PROFILES, default="small")
+    parser.add_argument("--demo-edition", choices=DEMO_EDITIONS, default="editorial")
     parser.add_argument("--phase", choices=(*PHASES, "all"), default="all")
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--as-of", type=date.fromisoformat, default=date(2026, 12, 3))
@@ -331,6 +362,10 @@ def cli():
              for entity, default in zip(ENTITIES, PROFILES[args.profile], strict=True)}
     if any(sizes[entity] < 1 for entity in ("destinations", "pois", "users")):
         parser.error("destinations, pois and users must be positive")
+    if args.profile == "demo" and sizes["destinations"] != PROFILES["demo"][0]:
+        parser.error("The demo profile uses its 40 named zones. Omit --destinations for demo.")
+    if args.profile == "demo" and args.demo_edition == "editorial" and sizes["pois"] != PROFILES["demo"][1]:
+        parser.error("The editorial catalogue is curated for 400 POIs. Omit --pois.")
     if any(not 0 <= sizes[entity] <= 2**32 for entity in ("reviews", "events")):
         parser.error("reviews and events must be between 0 and 2^32")
     if not 1 <= args.batch_size <= 1000 or not 1 <= args.embedding_batch_size <= 128:
@@ -341,7 +376,7 @@ def cli():
     age = (datetime.now(UTC) - anchor).days
     if not 0 <= age < 305:
         parser.error("--as-of must be a UTC date in the past 305 days so events stay within TTL")
-    return parser, args, Dataset(args.profile, args.seed, anchor, sizes)
+    return parser, args, Dataset(args.profile, args.seed, anchor, sizes, args.demo_edition)
 
 
 def configure():
@@ -349,8 +384,21 @@ def configure():
     os.environ["QDRANT_URL"] = setting("QDRANT_URL", f"http://127.0.0.1:{setting('QDRANT_HTTP_PORT', '6333')}")
 
 
+def ensure_demo_configuration(data):
+    database = DEMO_DATABASES[data.demo_edition]
+    if (
+        setting("POSTGRES_DB", "") != database or setting("MONGO_APP_DATABASE", "") != database
+        or setting("POSTGRES_PORT", "5432") == "5432" or setting("MONGO_PORT", "27017") == "27017"
+        or setting("QDRANT_HTTP_PORT", "6333") == "6333"
+        or setting("QDRANT_URL", "").rstrip("/") != f"http://127.0.0.1:{setting('QDRANT_HTTP_PORT', '6333')}"
+    ):
+        raise RuntimeError(f"Use scripts/demo.ps1 -Edition {data.demo_edition} to target the isolated databases.")
+
+
 def run(args, data, *, require_new=False):
     configure()
+    if data.profile == "demo":
+        ensure_demo_configuration(data)
     started = perf_counter()
     timings = {}
     phases = PHASES if args.phase == "all" else (args.phase,)
@@ -360,6 +408,11 @@ def run(args, data, *, require_new=False):
         locked, = pg.execute("SELECT pg_try_advisory_lock(384202603)").fetchone()
         if not locked:
             raise RuntimeError("Another tourism ingestion or verification is running.")
+        if data.profile == "demo" and pg.execute(
+            "SELECT EXISTS (SELECT 1 FROM destinations WHERE id <> ALL(%s))",
+            (list(data.ids["destinations"]),),
+        ).fetchone()[0]:
+            raise RuntimeError("The demo database contains a different catalogue. Keep it and use separate volumes.")
         if require_new:
             for ids in batched(data.ids["destinations"], args.batch_size):
                 if pg.execute("SELECT EXISTS (SELECT 1 FROM destinations WHERE id = ANY(%s))",

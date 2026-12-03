@@ -6,7 +6,8 @@ from datetime import UTC, datetime
 from itertools import islice
 from math import asin, cos, radians, sin, sqrt
 
-from scripts.tourism_data import CATEGORIES, ENTITIES, PLACES, PROFILES, Dataset
+from scripts.tourism_data import CATEGORIES, DEMO_EDITIONS, ENTITIES, PLACES, PROFILES, Dataset
+from scripts.demo_zones import DEMO_ZONES
 
 
 def distance_km(origin, destination):
@@ -24,6 +25,9 @@ def measure(data, event_limit=None):
     coverage = {(destinations[destination][0], category) for destination, category, _, _ in pois.values()}
     cities = {row[0] for row in destinations.values()}
     expected = {(city, slug) for city, *_ in PLACES for slug in categories if city in cities}
+    if data.profile == "demo":
+        expected = {(city, slug) for city, slug in expected
+                    if slug != "beach" or any(zone[3] for zone in DEMO_ZONES[city])}
     favorite_matches = favorite_total = 0
     for user, poi, _ in data.favorites():
         favorite_total += 1
@@ -56,10 +60,11 @@ def measure(data, event_limit=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=PROFILES, required=True)
+    parser.add_argument("--demo-edition", choices=DEMO_EDITIONS, default="editorial")
     parser.add_argument("--seed", type=int, default=2026)
     args = parser.parse_args()
     sizes = dict(zip(ENTITIES, PROFILES[args.profile], strict=True))
-    data = Dataset(args.profile, args.seed, datetime(2026, 12, 3, tzinfo=UTC), sizes)
+    data = Dataset(args.profile, args.seed, datetime(2026, 12, 3, tzinfo=UTC), sizes, args.demo_edition)
     results = measure(data)
     results["reviews"] = sum(1 for _ in data.reviews())
     print(json.dumps(results, ensure_ascii=False))
