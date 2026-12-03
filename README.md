@@ -466,8 +466,7 @@ Se o dataset de teste tiver sido carregado com outros parâmetros, define
 Run the following commands from the repository root in PowerShell. On a
 fresh checkout, create the Python 3.12 virtual environment with
 `python -m venv .venv`, copy `.env.example` to `.env`, and set the three
-database credentials locally. The Streamlit process needs the FastAPI URL
-and optional demo profile IDs.
+database credentials locally. The Streamlit process only needs the FastAPI URL.
 
 **Terminal 1 · databases and API**
 
@@ -490,32 +489,47 @@ date is `2026-12-03`.
 
 ```powershell
 $env:TOURISM_API_URL = 'http://127.0.0.1:8000'
-$env:TOURISM_DEMO_USERS = '{"Visitor 00001":"e42dc968-22a8-5caa-81f3-aaab9fd3330a","Visitor 00002":"c7ae4c1c-5e7f-5081-acd2-560b88ee7d0f"}'
 ./.venv/Scripts/python -m streamlit run frontend/app.py --server.address 127.0.0.1 --server.port 8501
 ```
 
-Open [Smart Tourism](http://127.0.0.1:8501). The sidebar links to **Explore**,
-**POI Details**, **Nearby Places**, **Semantic Search**, and **For You**.
+Open [Smart Tourism](http://127.0.0.1:8501). Browse **Discover** and
+**Destinations**, select places by name in **Place Details**, or use
+**Explore Map** to see a page of nearby result pins. **Search** accepts queries
+in Portuguese or English. The controls are in English. Use **For You** for
+recommendations and **Saved Destinations** to manage your list. **My Account**
+includes profiles, preferences, activity and review management.
+After updating the checkout, restart both FastAPI and Streamlit so they reload
+the shared response models. For My Account, first verify that
+`Invoke-RestMethod 'http://127.0.0.1:8000/users?limit=1'` returns a page
+with an `items` field. Then reload the browser and open **My Account**.
 Open details from any result card. Nearby radius inputs use kilometres,
 and semantic queries accept Portuguese or English. The first semantic
 request may take longer while FastAPI loads E5.
 
-The sample profile UUIDs are for the default `small` dataset. FastAPI has
-no user-list endpoint, so `TOURISM_DEMO_USERS` supplies the optional
-label-to-UUID mapping. If you change the seed, date or catalogue sizes,
-supply matching UUIDs or paste one directly under **For You**. The selector
-is for demonstration. Public destination and category options are cached
-for two minutes. Recommendation results belong to the current session and
-are cleared when the selected profile changes.
+Choose a name in **My Account** and click **Use demo profile**. The sidebar
+shows the active name and offers **Switch profile** and **Clear selection**.
+The `demo` URL parameter contains the selected demo profile UUID. Reloading
+or reopening that exact URL restores the profile through FastAPI. Opening
+the bare application URL starts as a guest. Treat the URL as shareable demo
+state, since anyone opening the link can act as that demo identity. Profile
+selection provides no authentication or authorization. Keep the demo on
+loopback and use synthetic accounts. Public destination and category options
+are cached for two minutes. Recommendation results are scoped to the current
+profile and cleared when switching or clearing the selection.
+
+See the [demo data assessment](docs/demo-dataset-assessment.md) for measured
+counts, synthetic-data limitations and candidate sources.
 
 **Frontend tests**
 
-Run the lightweight tests from the root. To exercise all five views against
-the running API, keep Terminal 1 open and use the same environment variables
-as Terminal 2 in a separate PowerShell session.
+Run the lightweight tests from the root. For the live navigation test, keep
+Terminal 1 open with the seeded small dataset and set the profile mapping in
+the test process.
 
 ```powershell
-./.venv/Scripts/python -m unittest discover -s frontend/tests -p test_frontend.py -v
+./.venv/Scripts/python -m unittest discover -s frontend/tests -v
+$env:TOURISM_API_URL = 'http://127.0.0.1:8000'
+$env:TOURISM_DEMO_USERS = '{"Visitor 00001":"e42dc968-22a8-5caa-81f3-aaab9fd3330a"}'
 $env:RUN_FRONTEND_INTEGRATION = '1'
 ./.venv/Scripts/python -m unittest discover -s frontend/tests -p test_frontend_live.py -v
 Remove-Item Env:RUN_FRONTEND_INTEGRATION

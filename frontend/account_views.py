@@ -3,7 +3,8 @@
 import streamlit as st
 
 from backend.app import schemas
-from frontend.api import PAGE_SIZE, option_labels, require_uuid
+from frontend.api import PAGE_SIZE, option_labels, rating_text
+from frontend.session import select_profile
 
 SECTIONS = ("Profile", "Preferences", "Destination favourites", "Activity history", "Reviews")
 RATING_MESSAGES = {
@@ -11,13 +12,6 @@ RATING_MESSAGES = {
     "pending": ("warning", "Review saved. The rating refresh is queued."),
     "reconciliation_required": ("warning", "Review saved. The rating summary will need reconciliation."),
 }
-
-
-def select_account(user):
-    st.session_state["active_demo_user"] = user
-    st.session_state["account_offsets"] = {}
-    st.session_state.pop("recommendations", None)
-    st.session_state.pop("account_banner", None)
 
 
 def apply_change(user, message, level="success"):
@@ -33,19 +27,32 @@ def profile_fields(prefix, profile=None):
 
 
 def account_picker(api):
-    profiles = api.get("/users", schemas.Page[schemas.DemoUser], {"limit": 25}).items
-    choices = {"": "Enter a user UUID"}
+    page_size = 25
+    offset = st.session_state.get("profile_picker_offset", 0)
+    page = api.get("/users", schemas.Page[schemas.DemoUser], {"limit": page_size, "offset": offset})
+    profiles = page.items
+    choices = {"": "Choose a profile"}
     choices.update({str(row.id): f"{row.display_name} · {str(row.id)[:8]}" for row in profiles})
-    choice = st.selectbox("Recent demo profiles", list(choices), format_func=choices.get, key="account_picker")
-    manual = st.text_input("Demo user UUID", max_chars=64, key="account_uuid") if not choice else None
-    if st.button("Use demo profile"):
-        select_account(require_uuid(choice or manual or ""))
+    with st.container(border=True):
+        choice = st.selectbox("Demo profiles", list(choices), format_func=choices.get, key="account_picker")
+        previous, onward, use = st.columns(3)
+        if previous.button("Earlier profiles", disabled=offset == 0):
+            st.session_state["profile_picker_offset"] = max(0, offset - page_size)
+            st.rerun()
+        if onward.button("More profiles", disabled=page.next_offset is None):
+            st.session_state["profile_picker_offset"] = page.next_offset
+            st.rerun()
+        if use.button("Use demo profile", disabled=not choice, type="primary"):
+            select_profile(next(profile for profile in profiles if str(profile.id) == choice))
+            st.rerun()
+        if not profiles:
+            st.info("There are no demo profiles on this page.")
     with st.expander("Create a demo profile"):
         with st.form("create_profile", clear_on_submit=True):
             payload = profile_fields("create")
             if st.form_submit_button("Create profile", type="primary"):
                 profile = api.request("POST", "/users", schemas.Profile, body=payload)
-                select_account(profile.id)
+                select_profile(profile)
                 apply_change(profile.id, "Demo profile created.")
 
 
@@ -54,7 +61,7 @@ def profile_editor(api, user, path):
     with st.form(f"profile:{user}"):
         payload = profile_fields(f"profile:{user}", profile)
         if st.form_submit_button("Save profile", type="primary"):
-            api.request("PUT", path, schemas.Profile, body=payload)
+            select_profile(api.request("PUT", path, schemas.Profile, body=payload))
             apply_change(user, "Profile updated.")
 
 
@@ -93,6 +100,19 @@ def destination_select(label, destinations, key):
     default = st.session_state.get("selected_destination")
     return st.selectbox(label, options, index=options.index(default) if default in options else None,
                         format_func=option_labels(destinations).get, key=key)
+
+
+def poi_select(api, destinations, key):
+    destination = destination_select("Destination", destinations, f"{key}:destination")
+    if destination is None:
+        return None
+    places = {place.id: place for place in api.places(destination)}
+    names = {identifier: place.name for identifier, place in places.items()}
+    options = sorted(names, key=lambda identifier: names[identifier].casefold())
+    selected = st.session_state.get("selected_poi")
+    identifier = st.selectbox("Place", options, index=options.index(selected) if selected in options else None,
+                              format_func=option_labels(names).get, key=f"{key}:poi:{destination}")
+    return places.get(identifier)
 
 
 def destinations_editor(api, user, path, destinations):
@@ -154,18 +174,18 @@ def review_editor(api, user, path, destinations):
     kind = st.radio("Review target", ("poi", "destination"), index=0 if default_target == "poi" else 1,
                     format_func=lambda value: "Point of interest" if value == "poi" else "Destination",
                     horizontal=True, key=f"review:target:{user}")
+    if kind == "destination":
+        identifier = destination_select("Destination", destinations, f"review:destination:{user}")
+        place = api.get(f"/destinations/{identifier}", schemas.Detail[schemas.Destination]).item if identifier else None
+    else:
+        place = poi_select(api, destinations, f"review:place:{user}")
+    if place:
+        st.caption(f"{place.name} · {rating_text(place.rating_average, place.rating_count)}")
     with st.form(f"review:create:{user}"):
-        if kind == "destination":
-            destination = destination_select("Destination", destinations, f"review:destination:{user}")
-            identifier = str(destination) if destination else ""
-        else:
-            selected = st.session_state.get("selected_poi")
-            identifier = st.text_input("POI UUID", value=str(selected) if selected else "",
-                                       max_chars=64, key=f"review:poi:{user}")
         payload = review_fields(f"review:create:{user}")
-        if st.form_submit_button("Publish review", type="primary"):
+        if st.form_submit_button("Publish review", type="primary", disabled=place is None):
             result = api.request("POST", base, schemas.ReviewMutation,
-                                 body={**payload, "target_type": kind, "target_id": str(require_uuid(identifier))})
+                                 body={**payload, "target_type": kind, "target_id": str(place.id)})
             set_offset("reviews", 0)
             show_rating_result(user, result)
 

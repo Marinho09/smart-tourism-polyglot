@@ -24,6 +24,10 @@ STRATEGIES = {
 class ApiError(Exception):
     """A message safe to display in the frontend."""
 
+    def __init__(self, message, *, status_code=None):
+        super().__init__(message)
+        self.status_code = status_code
+
 
 def api_url(value=None):
     raw = (value if value is not None else os.getenv("TOURISM_API_URL", DEFAULT_API_URL)).strip()
@@ -65,7 +69,7 @@ class ApiClient:
                 429: "The service is busy. Try again in a moment.",
                 503: "Part of the tourism service is temporarily unavailable. Try again shortly.",
             }.get(status, "The tourism service could not complete this request.")
-            raise ApiError(message) from None
+            raise ApiError(message, status_code=status) from None
         except httpx.RequestError:
             raise ApiError("Cannot reach the tourism API. Check that FastAPI is running.") from None
         except httpx.InvalidURL:
@@ -87,6 +91,18 @@ class ApiClient:
 
     def categories(self):
         return {row.id: row.name for row in self.get("/categories", list[schemas.Category])}
+
+    def places(self, destination):
+        offset = 0
+        while True:
+            page = self.get("/pois", schemas.Page[schemas.Poi],
+                            {"destination_id": str(destination), "limit": 100, "offset": offset})
+            yield from page.items
+            if page.next_offset is None:
+                return
+            if not page.items or page.next_offset <= offset:
+                raise ApiError("The API returned invalid place pagination.")
+            offset = page.next_offset
 
 
 def demo_users(raw):

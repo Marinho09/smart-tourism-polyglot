@@ -1,9 +1,11 @@
 import unittest
+from types import SimpleNamespace
 from uuid import UUID
 
 import httpx
 
 from backend.app import schemas
+from frontend.app import map_points
 from frontend.api import (
     ApiClient, ApiError, api_url, demo_users, distance_text, filters, geo_params, option_labels, previous_offset,
     rating_text, require_uuid, search_text,
@@ -13,6 +15,10 @@ ID = UUID(int=1)
 
 
 class HelperTests(unittest.TestCase):
+    def test_map_points_preserve_api_latitude_and_longitude(self):
+        places = [SimpleNamespace(lat=41.15, lon=-8.61), SimpleNamespace(lat=32.65, lon=-16.91)]
+        self.assertEqual(map_points(places), [{"lat": 41.15, "lon": -8.61}, {"lat": 32.65, "lon": -16.91}])
+
     def test_api_url_and_uuid_reject_unsafe_inputs(self):
         self.assertEqual(api_url(" https://localhost:9000/api/ "), "https://localhost:9000/api")
         for value in ("file:///tmp/api", "https://admin:secret@localhost/", "https://localhost/?key=secret",

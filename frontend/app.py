@@ -1,17 +1,25 @@
 """Run with python -m streamlit run frontend/app.py."""
 
-import os
-
 import streamlit as st
 
 from backend.app import schemas
-from frontend.account_views import account, destination_select
+from frontend.account_views import account, destination_select, destinations_editor, poi_select
 from frontend.api import (
-    PAGE_SIZE, STRATEGIES, ApiClient, ApiError, api_url, demo_users, distance_text, filters, geo_params,
-    option_labels, previous_offset, rating_text, require_uuid, search_text,
+    PAGE_SIZE, STRATEGIES, ApiClient, ApiError, api_url, distance_text, filters, geo_params,
+    option_labels, previous_offset, rating_text, search_text,
 )
+from frontend.session import clear_profile, restore_profile
 
-VIEWS = ("Explore", "POI Details", "Destination Details", "Nearby Places", "Semantic Search", "For You", "My Account")
+VIEW_LABELS = {
+    "Explore": "Discover",
+    "Nearby Places": "Explore Map",
+    "Semantic Search": "Search",
+    "For You": "For You",
+    "Saved Destinations": "Saved Destinations",
+    "My Account": "My Account",
+    "Destination Details": "Destinations",
+    "POI Details": "Place Details",
+}
 
 
 @st.cache_data(ttl=120, max_entries=8, show_spinner=False)
@@ -22,7 +30,6 @@ def catalogue_options(base_url):
 
 def open_poi(identifier, source):
     st.session_state["selected_poi"] = identifier
-    st.session_state["details_uuid"] = str(identifier)
     st.session_state["details_source"] = source
     st.session_state["navigation"] = "POI Details"
 
@@ -36,7 +43,7 @@ def open_destination(identifier):
     st.session_state["navigation"] = "Destination Details"
 
 
-def open_review(kind, identifier):
+def open_review(kind, identifier, destination=None):
     user = st.session_state.get("active_demo_user")
     st.session_state["review_target"] = kind
     st.session_state["account_section"] = "Reviews"
@@ -45,7 +52,10 @@ def open_review(kind, identifier):
         if kind == "destination":
             st.session_state[f"review:destination:{user}"] = identifier
         else:
-            st.session_state[f"review:poi:{user}"] = str(identifier)
+            st.session_state["selected_poi"] = identifier
+            st.session_state[f"review:place:{user}:destination"] = destination
+            st.session_state[f"review:place:{user}:poi:{destination}"] = identifier
+            st.session_state["selected_destination"] = destination
     if kind == "destination":
         st.session_state["selected_destination"] = identifier
     navigation("My Account")
@@ -120,6 +130,9 @@ def render_page(api, path, item_type, state_key, destinations, categories, sourc
         page = api.get(path, schemas.Page[item_type], params)
     if page.items:
         st.caption(f"Showing {offset + 1}–{offset + len(page.items)}")
+        if item_type is schemas.NearbyPoi:
+            st.map(map_points(page.items), latitude="lat", longitude="lon", color="#087F73")
+            st.caption("Pins show the places on this results page.")
         render_cards(page.items, destinations, categories, source)
     else:
         st.info(empty)
@@ -148,15 +161,16 @@ def explore(api, destinations, categories):
 
 def details(api, destinations, categories):
     source = st.session_state.get("details_source", "Explore")
-    st.button(f"Back to {source}", on_click=navigation, args=(source,))
-    with st.expander("Open a place by UUID"):
-        with st.form("open_poi"):
-            identifier = st.text_input("POI UUID", key="details_uuid", max_chars=64)
-            if st.form_submit_button("Open place"):
-                st.session_state["selected_poi"] = require_uuid(identifier)
+    if source != "POI Details":
+        st.button(f"Back to {VIEW_LABELS[source]}", on_click=navigation, args=(source,))
+    with st.expander("Find a place by name"):
+        place = poi_select(api, destinations, "browse_place")
+        if place and st.button("Open place"):
+            st.session_state["selected_poi"] = place.id
+            st.session_state["selected_destination"] = place.destination_id
     identifier = st.session_state.get("selected_poi")
     if identifier is None:
-        st.info("Choose View details on a result card, or enter a POI UUID above.")
+        st.info("Choose a place by name above, or open a card in Discover.")
         return
     with st.spinner("Loading place details…"):
         detail = api.get(f"/pois/{identifier}", schemas.Detail[schemas.Poi])
@@ -171,7 +185,7 @@ def details(api, destinations, categories):
     if user and st.button("Record this POI view"):
         api.request("POST", f"/users/{user}/activity/poi-views", schemas.PoiViewEvent, body={"poi_id": str(poi.id)})
         st.success("View added to your activity history.")
-    st.button("Write a POI review", on_click=open_review, args=("poi", poi.id))
+    st.button("Write a POI review", on_click=open_review, args=("poi", poi.id, poi.destination_id))
     recent_reviews(detail)
 
 
@@ -213,6 +227,10 @@ def recent_reviews(detail):
                 st.text(review.comment)
 
 
+def map_points(items):
+    return [{"lat": item.lat, "lon": item.lon} for item in items]
+
+
 def nearby(api, destinations, categories):
     with st.form("nearby_filters"):
         defaults = st.session_state.get("nearby_query", {})
@@ -229,19 +247,21 @@ def nearby(api, destinations, categories):
 
 
 def semantic(api, destinations, categories):
-    restrict_location = st.checkbox("Limit to a geographic radius", key="semantic_geo")
+    defaults = st.session_state.get("semantic_query", {})
+    restrict_location = st.checkbox("Limit to a geographic radius", value="lat" in defaults, key="semantic_geo")
     with st.form("semantic_filters"):
-        text = st.text_input("What would you like to find?", max_chars=500, key="semantic_text",
+        text = st.text_input("What would you like to find?", value=defaults.get("q", ""), max_chars=500, key="semantic_text",
                              placeholder="Quiet museums in Porto / Praias tranquilas")
-        category, destination = filter_controls(destinations, categories)
+        category, destination = filter_controls(destinations, categories, defaults)
         if restrict_location:
-            lat, lon, radius = coordinates()
+            lat, lon, radius = coordinates(defaults)
         submitted = st.form_submit_button("Search", type="primary")
     if submitted:
         st.session_state.pop("semantic_result", None)
         params = {"q": search_text(text), "limit": PAGE_SIZE, **filters(category, destination)}
         if restrict_location:
             params.update(geo_params(lat, lon, radius))
+        st.session_state["semantic_query"] = {**params, "destination_id": destination}
         with st.spinner("Ranking places by similarity…"):
             items = api.get("/search/semantic", list[schemas.RankedPoi], params, timeout=120)
         st.session_state["semantic_result"] = (params["q"], items)
@@ -260,30 +280,13 @@ def clear_recommendations():
 
 
 def for_you(api, destinations, categories):
-    try:
-        profiles = demo_users(os.getenv("TOURISM_DEMO_USERS"))
-    except ApiError as error:
-        st.warning(str(error))
-        profiles = {}
-    active_user = st.session_state.get("active_demo_user")
-    if active_user is not None and active_user not in profiles.values():
-        profiles = {f"Current demo profile · {str(active_user)[:8]}": active_user, **profiles}
-    choices = [*profiles, ""]
-    selected = st.selectbox("Demo profile", choices,
-                            format_func=lambda value: value or "Enter a user UUID",
-                            on_change=clear_recommendations, key="demo_profile")
-    manual = st.text_input("Demo user UUID", max_chars=64, on_change=clear_recommendations,
-                           key="demo_uuid") if not selected else None
-    user = profiles.get(selected)
-    if manual:
-        try:
-            user = require_uuid(manual)
-        except ApiError:
-            pass
+    user = st.session_state.get("active_demo_user")
+    if user is None:
+        st.info("Choose a demo profile to see recommendations.")
+        st.button("Choose a profile", on_click=navigation, args=("My Account",))
+        return
     if st.button("Get recommendations", type="primary"):
         clear_recommendations()
-        if user is None:
-            raise ApiError("Enter a valid demo user UUID.")
         with st.spinner("Finding recommendations…"):
             result = api.get(f"/users/{user}/recommendations", schemas.Recommendations, {"limit": PAGE_SIZE})
         st.session_state["recommendations"] = (str(user), result)
@@ -298,22 +301,56 @@ def for_you(api, destinations, categories):
         else:
             st.info("There are no recommendations for this profile yet.")
     else:
-        st.info("Select a demo profile or enter a user UUID to see recommendations.")
+        st.info("Discover places based on your saved preferences and activity.")
+
+
+def saved_destinations(api, destinations, _categories):
+    user = st.session_state.get("active_demo_user")
+    if user is None:
+        st.info("Choose a demo profile to save destinations for later.")
+        st.button("Choose a profile", on_click=navigation, args=("My Account",))
+        return
+    destinations_editor(api, user, f"/users/{user}", destinations)
 
 
 def main():
     st.set_page_config(page_title="Smart Tourism", page_icon="📍", layout="wide")
-    with st.sidebar:
-        st.title("Smart Tourism")
-        view = st.radio("Views", VIEWS, key="navigation", label_visibility="collapsed")
-    st.title(view)
     try:
         base_url = api_url()
+        api = ApiClient(base_url)
+        restore_profile(api)
+        with st.sidebar:
+            st.title("Smart Tourism")
+            active_name = st.session_state.get("active_demo_name")
+            st.caption("Demo profile")
+            st.text(active_name or "Browsing as a guest")
+            if active_name:
+                st.button("Switch profile", on_click=navigation, args=("My Account",))
+                st.button("Clear selection", on_click=clear_profile)
+            view = st.radio("Views", list(VIEW_LABELS), key="navigation", format_func=VIEW_LABELS.get,
+                            label_visibility="collapsed")
+        st.title(VIEW_LABELS[view])
+        if view == "Explore":
+            with st.container(border=True):
+                st.subheader("Find your next stop")
+                st.write("Browse Portugal by destination or category, or search for the kind of trip you want.")
+                search, nearby_link, recommendations = st.columns(3)
+                search.button("Search by interest", on_click=navigation, args=("Semantic Search",))
+                nearby_link.button("Find places nearby", on_click=navigation, args=("Nearby Places",))
+                recommendations.button("View recommendations", on_click=navigation, args=("For You",))
         with st.spinner("Loading catalogue filters…"):
             destinations, categories = catalogue_options(base_url)
-        handlers = dict(zip(VIEWS, (explore, details, destination_details, nearby, semantic, for_you, account),
-                            strict=True))
-        handlers[view](ApiClient(base_url), destinations, categories)
+        handlers = {
+            "Explore": explore,
+            "POI Details": details,
+            "Destination Details": destination_details,
+            "Nearby Places": nearby,
+            "Semantic Search": semantic,
+            "For You": for_you,
+            "My Account": account,
+            "Saved Destinations": saved_destinations,
+        }
+        handlers[view](api, destinations, categories)
     except ApiError as error:
         st.error(str(error))
 

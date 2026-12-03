@@ -50,11 +50,12 @@ class FrontendLiveTests(unittest.TestCase):
         self.assertTrue(any("Similarity" in caption.value for caption in app.caption))
 
         app.radio(key="navigation").set_value("For You").run()
-        app.selectbox(key="demo_profile").select(next(iter(profiles))).run()
+        app.query_params["demo"] = str(next(iter(profiles.values())))
+        app.run()
         labeled(app.button, "Get recommendations").click().run()
         self.assert_ready(app)
         self.assertTrue(any("Strategy · Personalized" in item.value for item in app.markdown))
-        app.selectbox(key="demo_profile").select("").run()
+        labeled(app.button, "Clear selection").click().run()
         self.assert_ready(app)
         self.assertFalse(any("Strategy" in item.value for item in app.markdown))
 
