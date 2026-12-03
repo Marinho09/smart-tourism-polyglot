@@ -32,6 +32,13 @@ Used to support discussions about relational, document, and vector database mode
 
 Used to apply documentation edits in the repository and help maintain consistency between the system architecture and database models.
 
+Used to implement the MongoDB and Qdrant initialization scripts, configuration,
+and integration checks for Milestone 2 and to run them against isolated Docker
+volumes.
+
+Used to implement the deterministic synthetic dataset, its batch import and
+embedding pipeline, and consistency verification for Milestone 3.
+
 ## 4. Verification and Academic Responsibility
 
 The project team remains responsible for:
@@ -52,4 +59,4 @@ No fabricated experimental results or unverified claims of implementation will b
 
 This declaration will be updated as the project progresses to reflect additional AI-assisted activities.
 
-*Last updated: 10 November 2026.*
+*Last updated: 3 December 2026.*

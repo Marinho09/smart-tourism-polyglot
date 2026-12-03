@@ -30,7 +30,7 @@ Use single-quoted values in `.env` when a secret includes a literal `$`.
 
 Host ports are configurable in `.env` and bound to loopback for local development.
 MongoDB's bootstrap administrator authenticates against `admin` (`authSource=admin`);
-the application database can later be created as `smart_tourism` on first write.
+set `MONGO_APP_DATABASE` to choose the application database (default `smart_tourism`).
 Qdrant requests must include the `api-key` header. Bootstrap accounts are for local
 administration; application-specific database users belong to a later milestone.
 
@@ -49,7 +49,7 @@ Bash built-ins because its upstream image has no curl/wget.
 application tables and their indexes in one transaction. Both scripts are mounted
 individually and read-only, preserving the image's own initialization scripts.
 
-Initialization scripts and PostgreSQL/MongoDB bootstrap credentials apply only to
+PostgreSQL entrypoint scripts and PostgreSQL/MongoDB bootstrap credentials apply only to
 empty data volumes. Editing `.env` or adding SQL does not migrate an existing
 database or change its stored password; apply deliberate migrations/credential
 changes to existing instances. If initialization fails, inspect the logs before
@@ -100,3 +100,138 @@ docker compose ps
 when deliberately resetting a disposable local dataset.
 Repeat the verification commands after restart. For startup failures, use
 `docker compose logs --tail 100 postgres mongodb qdrant`.
+
+## MongoDB and Qdrant initialization
+
+After starting Compose, run the initializer from PowerShell with Python 3 on
+your PATH. It uses the container's `mongosh`, Qdrant's published HTTP port, and
+the API key from the running container. The Python script uses the standard library.
+
+```powershell
+./scripts/storage.ps1
+```
+
+Run the same command after an interrupted initialization or against existing
+volumes. MongoDB applies strict validators to `reviews` and `activity_events`
+and creates their workload indexes. Existing documents are subject to validation
+on subsequent updates. The MongoDB TTL index on `activity_events.created_at`
+expires BSON dates after 31,536,000 seconds (365 days), on the TTL monitor's
+schedule. Reviews have no TTL. The activity validator covers `poi_view` with a
+POI UUID and `semantic_search` with query text. The application remains
+responsible for checking PostgreSQL references and review ownership.
+
+| MongoDB index | Keys and options |
+| --- | --- |
+| `reviews_by_target_recent` | `target_type`, `target_id`, `created_at DESC`, `_id DESC` |
+| `reviews_by_author_active` | `user_id`, partial on string authors |
+| `events_by_user_type_recent` | `user_id`, `event_type`, `created_at DESC` |
+| `events_retention_12_months` | `created_at`, 365-day TTL |
+
+Qdrant creates `poi_embeddings_v1` with a single 384-dimensional cosine vector
+and indexes `category_id` as integer, `destination_id` as keyword, and
+`location` as geo. The initializer adds missing indexes and reports incompatible
+existing definitions. MongoDB likewise reports index definition conflicts.
+Resolve such conflicts deliberately before rerunning. The vector configuration
+follows the multilingual E5 model documented in the repository. Embedding
+generation and revision selection belong to the embedding pipeline.
+
+### Smoke and persistence checks
+
+```powershell
+./scripts/storage.ps1 -Mode smoke
+```
+
+Use a local development stack. This command inserts uniquely identified synthetic
+fixtures, reruns both initializers, and recreates the MongoDB and Qdrant containers
+with their named volumes. It checks that the records and indexes survived, tests
+MongoDB validator rejections and the documented reads, waits up to 90 seconds
+for an expired event to disappear, and exercises Qdrant similarity queries with
+category, destination, and radius filters. The script removes its fixtures on
+exit. If a service goes offline during cleanup, the printed fixture UUID identifies
+the run for follow-up.
+
+The design details live in the [MongoDB model](docs/modeling/mongodb-model.md)
+and [vector model](docs/modeling/vector-model.md).
+
+## Dataset sintético e ingestão
+
+Pré-requisitos: Docker Compose com os três serviços saudáveis, os esquemas
+inicializados como acima, Python 3.12 e acesso ao Hugging Face no primeiro
+carregamento do modelo E5. Instala as dependências num ambiente virtual:
+
+```powershell
+python -m venv .venv
+./.venv/Scripts/python -m pip install -r requirements.txt
+```
+
+Um comando gera, importa, projeta e verifica o perfil de desenvolvimento:
+
+```powershell
+./.venv/Scripts/python -m scripts.ingest
+```
+
+| Perfil | Destinos | POIs | Utilizadores | Reviews | Eventos | Embeddings |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `small` (predefinido) | 10 | 100 | 100 | 500 | 1 000 | 100 |
+| `benchmark` | 300 | 20 000 | 50 000 | 500 000 | 5 000 000 | 20 000 |
+
+O comando lê a configuração do Compose a partir de `.env` e aceita
+as mesmas variáveis no processo, incluindo os portos publicados. Se repetires
+a execução com o mesmo perfil, dimensões, `--seed` e `--as-of`, os IDs e dados
+gerados são iguais. A seed predefinida é `2026` e a data de referência é
+`2026-12-03` (UTC). Os eventos cobrem os 60 dias anteriores e a data fica limitada
+aos últimos 305 dias para respeitar o TTL. Quando a data predefinida envelhecer,
+escolhe outra com `--as-of AAAA-MM-DD`. Mudar a seed, a data ou as dimensões
+cria outro conjunto de IDs. Para comparar volumes totais em benchmark, usa
+volumes dedicados a cada configuração.
+
+Todos os perfis, comentários, nomes de POIs e atividades são sintéticos.
+Os destinos partem de dez centros aproximados de cidades portuguesas. Os POIs
+usam desvios geográficos determinísticos e descrições em português ou inglês.
+Os emails usam `example.invalid`. A seleção de alvos de reviews e de
+utilizadores e POIs de eventos favorece os primeiros IDs para gerar concentração.
+Não há dados pessoais reais nem dependência de um dataset externo.
+
+### Benchmark por fases
+
+Usa os mesmos parâmetros em todas as fases. O exemplo reduzido testa a
+configuração antes de remover os limites para executar o perfil completo.
+O número de embeddings acompanha o número de POIs.
+
+```powershell
+$datasetArgs = @('--profile', 'benchmark', '--destinations', '30', '--pois', '2000',
+                 '--users', '5000', '--reviews', '50000', '--events', '500000')
+foreach ($phase in @('catalog', 'reviews', 'events', 'vectors', 'verify')) {
+    ./.venv/Scripts/python -m scripts.ingest @datasetArgs --phase $phase
+    if ($LASTEXITCODE -ne 0) { break }
+}
+```
+
+`--batch-size` controla os lotes de dados (500 por omissão) e
+`--embedding-batch-size` controla a inferência em CPU (16 por omissão). Reviews
+e eventos são gerados por lote. Podes repetir uma fase interrompida com os
+mesmos parâmetros. A importação insere dados em falta e preserva linhas e
+documentos existentes. A fase de reviews recalcula as métricas a partir de
+MongoDB. A fase de vetores volta a ler catálogo e categorias de PostgreSQL,
+reutilizando vetores compatíveis com o conteúdo e os metadados atuais. Utiliza
+o E5 com prefixo `passage: `, normalização e 384 dimensões. O download inicial
+dos pesos é de aproximadamente 471 MB.
+[Modelo E5 e revisão fixada](https://huggingface.co/intfloat/multilingual-e5-small/tree/fd1525a9fd15316a2d503bf26ab031a61d056e98)
+
+O importador usa a fila PostgreSQL existente para os trabalhos deste conjunto
+de dados e processa-os diretamente durante a ingestão. Os trabalhos de vetor
+ficam pendentes até à confirmação do Qdrant. Corre o carregador num ambiente
+de desenvolvimento sem escritores concorrentes sobre este conjunto.
+
+### Verificação independente
+
+```powershell
+./.venv/Scripts/python -m scripts.ingest --phase verify
+./.venv/Scripts/python -m unittest discover -s backend/tests
+```
+
+Usa os parâmetros do carregamento na verificação independente. A fase confirma
+as referências e os documentos esperados em MongoDB, as preferências, favoritos
+e projeções de ratings em PostgreSQL, e os IDs, vetores, geografias e fingerprints
+dos POIs esperados em Qdrant. Verifica o conjunto gerado e permite que outros
+conjuntos coexistam nas três bases.
